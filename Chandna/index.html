@@ -88,6 +88,13 @@
   #errBox{ position:absolute; top:12px; left:12px; right:12px; display:none; z-index:5;
            background:#3a1712; color:#ffd9d2; border:1px solid var(--red); border-radius:10px;
            padding:10px 14px; font-family:var(--mono); font-size:12.5px; white-space:pre-wrap; }
+  #devControls{ display:none; }
+  #devHud{ display:none; position:absolute; top:42px; right:12px; left:auto; width:min(340px,calc(100% - 24px));
+           z-index:4; pointer-events:none; font-family:var(--mono); font-size:11.5px; line-height:1.4;
+           color:#e8edf4; background:rgba(10,14,20,.78); border:1px solid var(--line);
+           border-radius:10px; padding:8px 10px; }
+  #devHud b{ color:var(--amber); font-weight:700; }
+  #devHud .ok{ color:var(--teal); } #devHud .bad{ color:var(--red); }
   @media (max-width:860px){
     body{ grid-template-columns:1fr; grid-template-rows:52dvh 1fr; height:100dvh; }
     #stage{ order:-1; }
@@ -128,6 +135,19 @@
     <span>Show condition label<small>Names Binocular / Left covered / Right covered on the instruction panel.</small></span></label>
   <label class="tog"><input type="checkbox" id="inSplit" checked>
     <span>Desktop split-eye view<small>Left/right halves rendered from each eye, so the virtual occluder is visible without a headset.</small></span></label>
+  <label class="tog"><input type="checkbox" id="inDev">
+    <span>Developer mode<small>Experimenter check: freeze the card at 33, 50, or 67 cm and read live distance, size, vergence, and timing. Leave off for participants. Quest: open with <code>?dev=1</code>.</small></span></label>
+
+  <div id="devControls">
+    <h2 class="sec">Distance check</h2>
+    <div class="seg" id="segDist">
+      <button data-hold="motion" class="on">Motion</button>
+      <button data-hold="0.33">33 cm</button>
+      <button data-hold="0.50">50 cm</button>
+      <button data-hold="0.67">67 cm</button>
+    </div>
+    <p class="params" style="margin-top:10px">Hold a distance, then confirm the live readout. In VR, Trigger cycles Motion → 33 → 50 → 67 cm, and B cycles the preview eye condition.</p>
+  </div>
 
   <h2 class="sec">Preview eye condition</h2>
   <div class="seg" id="segPreview">
@@ -204,6 +224,7 @@ adb reverse tcp:8000 tcp:8000</pre>
 <main id="stage">
   <canvas id="gl"></canvas>
   <div id="errBox"></div>
+  <div id="devHud"></div>
   <div class="eyelabel" id="labL">LEFT EYE</div>
   <div class="eyelabel" id="labR">RIGHT EYE</div>
   <div id="hud">
@@ -346,8 +367,27 @@ var S={
   targetDist:0.5, targetVel:0,
   frames:[], events:[],
   xrSession:null, xrRefSpace:null, presenting:false,
-  lastConfirmAt:0, hudTick:0
+  lastConfirmAt:0, hudTick:0, devTick:0,
+  devHold:"motion"        /* motion | 0.33 | 0.50 | 0.67 */
 };
+function devEnabled(){return $("inDev").checked;}
+function setDevHold(hold){
+  S.devHold=hold;
+  Array.prototype.forEach.call($("segDist").children,function(x){
+    x.classList.toggle("on",x.dataset.hold===hold);
+  });
+}
+function cycleDevHold(){
+  var order=["motion","0.33","0.50","0.67"];
+  setDevHold(order[(order.indexOf(S.devHold)+1)%order.length]);
+}
+function cyclePreviewCond(){
+  var order=["Binocular","LeftCovered","RightCovered"];
+  S.previewCond=order[(order.indexOf(S.previewCond)+1)%order.length];
+  Array.prototype.forEach.call($("segPreview").children,function(x){
+    x.classList.toggle("on",x.dataset.cond===S.previewCond);
+  });
+}
 function readSettings(){
   return {
     pid:($("inPid").value||"P01").trim()||"P01",
@@ -450,7 +490,7 @@ var roomGeo=(function(){
   var g=new GeoBuilder();
   var wall=hex("#c9ced4"),wallSide=hex("#b7bec7"),floor=hex("#7d838c"),
       ceil=hex("#d8dce1"),pillar=hex("#4e7d86"),pillar2=hex("#8a6b4a"),
-      metal=hex("#33383f"),stop=hex("#c0392b"),tick=hex("#e8edf4");
+      metal=hex("#33383f"),tick=hex("#e8edf4");
   /* floor + ceiling */
   g.quad([-3,-1.55,0.6],[3,-1.55,0.6],[3,-1.55,-4.6],[-3,-1.55,-4.6],floor);
   g.quad([-3,1.55,-4.6],[3,1.55,-4.6],[3,1.55,0.6],[-3,1.55,0.6],ceil);
@@ -473,11 +513,9 @@ var roomGeo=(function(){
   g.box(-1.2,0.35,-4.55,0.9,1.2,0.04,hex("#5b7fa6"));
   g.box( 1.2,0.35,-4.55,0.9,1.2,0.04,hex("#a65b5b"));
   g.box(0,0.75,-4.55,1.1,0.5,0.04,hex("#d9c27a"));
-  /* track + end stops + ruler ticks */
+  /* track + ruler ticks. No end-stop caps: those clipped the moving post. */
   g.box(0,-0.30,-0.50,0.07,0.035,0.62,metal);
   g.box(0,-0.36,-0.50,0.05,0.09,0.05,metal);            /* track support leg hint */
-  g.box(0,-0.262,-NEAR,0.07,0.04,0.016,stop);
-  g.box(0,-0.262,-FAR,0.07,0.04,0.016,stop);
   for(i=0;i<=6;i++)g.box(0,-0.28,-(0.35+i*0.05),0.085,0.006,0.008,tick);
   return g.build();
 })();
@@ -583,6 +621,63 @@ function drawPanel(title,lines,footer,rating){
   }
   updateTexture(panelTex,panelCanvas);
 }
+function angDeg(sizeM,distM){return 2*Math.atan((sizeM/2)/distM)*DEG;}
+function drawDevPanel(){
+  var c=panelCanvas.getContext("2d"),W=panelCanvas.width,H=panelCanvas.height;
+  var ipd=readSettings().ipdMm/1000, d=S.targetDist, h=S.head;
+  var hold=S.devHold==="motion"?null:parseFloat(S.devHold);
+  var distOk=hold===null?true:Math.abs(d-hold)<0.002;
+  var h2t=Math.hypot(h.x,h.y,h.z-d);
+  c.fillStyle="#101820";c.fillRect(0,0,W,H);
+  c.fillStyle="#e8a33d";c.fillRect(0,0,W,22);
+  c.strokeStyle="#e8a33d";c.lineWidth=12;c.strokeRect(20,20,W-40,H-40);
+  c.textAlign="left";c.textBaseline="alphabetic";
+  c.fillStyle="#e8a33d";c.font="700 64px Georgia,serif";
+  c.fillText("Developer check",80,110);
+  c.fillStyle="#e8edf4";c.font="500 40px ui-monospace,Menlo,monospace";
+  var lines=[
+    "Hold: "+(hold===null?"live motion":(Math.round(hold*100)+" cm"))+
+      "    now "+(d*100).toFixed(1)+" cm    "+(distOk?"OK":"off target"),
+    "Head to target: "+(h2t*100).toFixed(1)+" cm     speed: "+(S.targetVel*100).toFixed(1)+" cm/s",
+    "Vergence/eye: "+(Math.atan((ipd/2)/d)*DEG).toFixed(2)+" deg     accommodation: "+(1/d).toFixed(2)+" D",
+    "Card: 65 mm = "+angDeg(0.065,d).toFixed(2)+" deg     letter ~6.9 mm = "+angDeg(0.0069,d).toFixed(2)+" deg",
+    "Near 33 cm / far 67 cm     lens spacing "+readSettings().ipdMm+" mm",
+    "One-way "+T_ONEWAY.toFixed(3)+" s     cycle "+cycleDur(readSettings().pause).toFixed(3)+" s     pause "+readSettings().pause.toFixed(2)+" s",
+    "Head xyz cm: "+(h.x*100).toFixed(1)+", "+(h.y*100).toFixed(1)+", "+(h.z*100).toFixed(1)+
+      "     yaw/pitch/roll: "+h.yaw.toFixed(1)+" / "+h.pitch.toFixed(1)+" / "+h.roll.toFixed(1),
+    "Preview: "+COND_LABEL[S.previewCond]+"     covered eye: "+(coveredEye()||"none"),
+    "Trigger cycles distance     B cycles eye condition"
+  ];
+  var y=180,i;
+  for(i=0;i<lines.length;i++){c.fillText(lines[i],80,y);y+=78;}
+  updateTexture(panelTex,panelCanvas);
+}
+function updateDevHud(){
+  var hud=$("devHud");
+  if(!devEnabled()){hud.style.display="none";return;}
+  hud.style.display="block";
+  var ipd=readSettings().ipdMm/1000, d=S.targetDist, h=S.head;
+  var hold=S.devHold==="motion"?null:parseFloat(S.devHold);
+  var distOk=hold===null||Math.abs(d-hold)<0.002;
+  var h2t=Math.hypot(h.x,h.y,h.z-d);
+  var cardDeg=angDeg(0.065,d), letDeg=angDeg(0.0069,d);
+  var nearLetter=angDeg(0.0069,NEAR);
+  hud.innerHTML=
+    "<b>Developer mode</b> — experimenter check, not a participant session<br>"+
+    "Hold: <b>"+(hold===null?"motion":Math.round(hold*100)+" cm")+"</b> · target <b>"+(d*100).toFixed(1)+" cm</b> "+
+      (hold===null?"":(distOk?"<span class='ok'>OK</span>":"<span class='bad'>off target</span>"))+"<br>"+
+    "Head-to-target: <b>"+(h2t*100).toFixed(1)+" cm</b> · speed <b>"+(S.targetVel*100).toFixed(1)+" cm/s</b><br>"+
+    "Vergence/eye: <b>"+(Math.atan((ipd/2)/d)*DEG).toFixed(2)+"°</b> · accommodation <b>"+(1/d).toFixed(2)+" D</b><br>"+
+    "Card 65 mm = <b>"+cardDeg.toFixed(2)+"°</b> · letter ≈6.9 mm = <b>"+letDeg.toFixed(2)+"°</b>"+
+      " (expect <b>1.20°</b> at 33 cm, now "+nearLetter.toFixed(2)+"°)<br>"+
+    "Protocol: <b>33 ↔ 67 cm</b> · peak <b>30 cm/s</b> · accel <b>50 cm/s²</b><br>"+
+    "Timing: one-way <b>"+T_ONEWAY.toFixed(3)+" s</b> · cycle <b>"+cycleDur(readSettings().pause).toFixed(3)+
+      " s</b> · pause <b>"+readSettings().pause.toFixed(2)+" s</b><br>"+
+    "Lens spacing <b>"+readSettings().ipdMm+" mm</b> · preview <b>"+COND_LABEL[S.previewCond]+"</b>"+
+      " · covered <b>"+(coveredEye()||"none")+"</b><br>"+
+    "Head cm xyz <b>"+(h.x*100).toFixed(1)+", "+(h.y*100).toFixed(1)+", "+(h.z*100).toFixed(1)+
+      "</b> · yaw/pitch/roll <b>"+h.yaw.toFixed(1)+" / "+h.pitch.toFixed(1)+" / "+h.roll.toFixed(1)+"</b>";
+}
 /* ---- draw helpers ---- */
 function bindSolid(geo){
   gl.bindBuffer(gl.ARRAY_BUFFER,geo.pos);
@@ -649,6 +744,9 @@ function renderEye(eye,view,proj,vp){
   if(S.mode!=="trial"&&S.mode!=="idle"){
     var panM=mMul(worldFromExp,mMul(mTrans(0,0.30,-1.25),mMul(mRotX(0.14),mScale(0.78,0.52,1))));
     drawQuadTex(panelTex,panM,viewProj,false);
+  }else if(devEnabled()&&S.mode==="idle"){
+    var devM=mMul(worldFromExp,mMul(mTrans(0.42,0.18,-0.95),mMul(mRotY(-0.28),mMul(mRotX(0.08),mScale(0.70,0.42,1)))));
+    drawQuadTex(panelTex,devM,viewProj,false);
   }
 }
 
@@ -717,8 +815,21 @@ function refreshUI(){
   $("btnConfirm").disabled=!active;
   $("btnUp").disabled=!active;
   $("btnDown").disabled=!active;
+  $("btnConfirm").textContent="Trigger · Confirm";
+  $("btnUp").textContent="A · Up";
+  $("btnDown").textContent="B · Down / cycle";
   if(S.mode==="idle"){
-    hud.innerHTML="Preview — drag to look around. Pick a preview condition to see the virtual occluder, then start on desktop or enter VR.";
+    hud.innerHTML=devEnabled()
+      ?"Developer mode — hold 33 / 50 / 67 cm and check the readout. Leave this off before a participant session."
+      :"Preview — drag to look around. Pick a preview condition to see the virtual occluder, then start on desktop or enter VR.";
+    if(devEnabled()){
+      $("btnConfirm").disabled=false;
+      $("btnUp").disabled=false;
+      $("btnDown").disabled=false;
+      $("btnConfirm").textContent="Trigger · Next distance";
+      $("btnUp").textContent="A · Motion / hold";
+      $("btnDown").textContent="B · Eye condition";
+    }
   }else if(S.mode==="calibrate"){
     drawPanel("Step 1 of 3  ·  Sit still",
       ["Look straight ahead at the letter card.","Keep your head level and still.","",
@@ -759,6 +870,13 @@ function press(action){
   if(action==="confirm"){
     if(t-S.lastConfirmAt<200)return; /* selectstart + trigger edge = one press */
     S.lastConfirmAt=t;
+  }
+  if(devEnabled()&&S.mode==="idle"){
+    if(action==="confirm")cycleDevHold();
+    else if(action==="up")setDevHold(S.devHold==="motion"?"0.33":"motion");
+    else if(action==="down")cyclePreviewCond();
+    refreshUI();
+    return;
   }
   if(S.mode==="calibrate"&&action==="confirm"){
     if(S.presenting&&S.lastXRHead){
@@ -843,7 +961,10 @@ function updatePreviewTarget(){
   if(S.mode==="calibrate"||S.mode==="eyecheck"||S.mode==="instruction"||S.mode==="rating"||S.mode==="finished"){
     S.targetDist=FAR;S.targetVel=0;return;
   }
-  if(reducedMotion&&S.mode==="idle"){S.targetDist=0.5;S.targetVel=0;return;}
+  if(devEnabled()&&S.mode==="idle"&&S.devHold!=="motion"){
+    S.targetDist=parseFloat(S.devHold);S.targetVel=0;return;
+  }
+  if(reducedMotion&&S.mode==="idle"&&!devEnabled()){S.targetDist=0.5;S.targetVel=0;return;}
   var pause=readSettings().pause, cd=cycleDur(pause);
   var kin=blockKinematics((performance.now()/1000)%cd,pause,1);
   S.targetDist=kin.dist;S.targetVel=kin.vel;
@@ -872,6 +993,20 @@ $("segPreview").addEventListener("click",function(e){
   S.previewCond=b.dataset.cond;
   Array.prototype.forEach.call(this.children,function(x){x.classList.toggle("on",x===b);});
 });
+$("segDist").addEventListener("click",function(e){
+  var b=e.target.closest("button");if(!b)return;
+  setDevHold(b.dataset.hold);
+});
+function applyDevMode(){
+  var on=devEnabled();
+  $("devControls").style.display=on?"block":"none";
+  $("devHud").style.display=on?"block":"none";
+  if(!on)setDevHold("motion");
+  refreshUI();
+  updateDevHud();
+}
+$("inDev").addEventListener("change",applyDevMode);
+if(/[?&]dev=1(?:&|$)/.test(location.search)){$("inDev").checked=true;}
 function updateEyeLabels(){
   var show=$("inSplit").checked&&!S.presenting;
   $("labL").style.display=show?"block":"none";
@@ -911,6 +1046,10 @@ function renderDesktop(){
   var kin=updateTrial();
   if(kin)logFrame(kin);
   updatePreviewTarget();
+  if(devEnabled()){
+    var now=performance.now();
+    if(now-S.devTick>80){S.devTick=now;updateDevHud();if(S.mode==="idle")drawDevPanel();}
+  }
   var W=canvas.width,H=canvas.height;
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   var R=mMul(mRotY(-S.lookYaw),mRotX(S.lookPitch));
@@ -984,7 +1123,8 @@ function onXRSession(session){
     session.updateRenderState({baseLayer:layer,depthNear:0.05,depthFar:20});
     var startLoop=function(refSpace){
       S.xrRefSpace=refSpace;S.presenting=true;updateEyeLabels();
-      startSession("webxr");
+      if(devEnabled()){S.mode="idle";refreshUI();}
+      else startSession("webxr");
       session.requestAnimationFrame(xrFrame);
     };
     session.requestReferenceSpace("local-floor")
@@ -1015,6 +1155,10 @@ function xrFrame(time,frame){
   var kin=updateTrial();
   if(kin)logFrame(kin);
   updatePreviewTarget();
+  if(devEnabled()&&S.mode==="idle"){
+    var nowDev=performance.now();
+    if(nowDev-S.devTick>80){S.devTick=nowDev;updateDevHud();drawDevPanel();}
+  }
   var layer=session.renderState.baseLayer;
   gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
   for(var i=0;i<pose.views.length;i++){
@@ -1038,6 +1182,7 @@ $("btnVR").addEventListener("click",function(){
 
 /* ================= init ================= */
 refreshWorldFromExp();
+applyDevMode();
 refreshUI();
 updateEyeLabels();
 updateDownloadButtons();
