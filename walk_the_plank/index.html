@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>Walk The Plank · WebXR</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:#0b1016;color:#e8edf4;
+    font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  #gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;background:#1a222c}
+  #ui{position:fixed;left:16px;top:16px;width:min(420px,calc(100% - 32px));z-index:3;
+    background:rgba(14,20,28,.88);border:1px solid #2c3a4d;border-radius:14px;padding:16px 16px 14px;
+    backdrop-filter:blur(10px)}
+  #ui h1{margin:0 0 4px;font:600 24px/1.15 "Iowan Old Style",Palatino,Georgia,serif}
+  #ui .sub{margin:0 0 12px;color:#b7c4d4;font-size:13.5px}
+  #xrStatus{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#b7c4d4;
+    background:#182230;border:1px solid #2c3a4d;border-radius:9px;padding:8px 10px;margin:0 0 10px}
+  #xrStatus .ok{color:#35c9b8} #xrStatus .bad{color:#e06c5b}
+  .btn{display:block;width:100%;min-height:46px;border-radius:10px;border:1px solid #2c3a4d;
+    background:#1c2838;color:#e8edf4;font-size:15px;font-weight:650;cursor:pointer;margin:0 0 8px}
+  .btn.primary{background:#e8a33d;border-color:#e8a33d;color:#1a1206}
+  .btn:disabled{opacity:.38;cursor:not-allowed}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .row .btn{margin:0}
+  .help{margin:10px 0 0;color:#9fb0c3;font-size:13px}
+  .help b{color:#e8edf4}
+  #hud{position:fixed;left:0;right:0;bottom:0;z-index:2;pointer-events:none;
+    padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));
+    background:linear-gradient(transparent,rgba(8,11,16,.78) 40%);color:#e8edf4}
+  #hud p{margin:0;text-shadow:0 1px 3px #000;max-width:760px}
+  #hud b{color:#e8a33d}
+  #err{display:none;position:fixed;left:16px;right:16px;bottom:16px;z-index:5;
+    background:#3a1712;color:#ffd9d2;border:1px solid #e06c5b;border-radius:10px;
+    padding:10px 12px;font:12.5px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap}
+  body.vr #ui, body.vr #hud{display:none}
+  @media (max-width:720px){
+    #ui{left:10px;top:10px;width:calc(100% - 20px);padding:12px}
+    #ui h1{font-size:20px}
+  }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<aside id="ui">
+  <h1>Walk The Plank</h1>
+  <p class="sub">WebXR recreation of the Vizard pit demo. Stand on a square platform, raise the lift, lower the floor, then walk the plank. A 0.4 m edge buffer keeps a slight lean from counting as a fall.</p>
+  <div id="xrStatus">Checking WebXR support…</div>
+  <button class="btn primary" id="btnVR" disabled>Enter VR (Quest 2 Browser)</button>
+  <button class="btn" id="btnStart">Start desktop preview</button>
+  <div class="row">
+    <button class="btn" id="btnPlat">Raise platform [1]</button>
+    <button class="btn" id="btnPit">Lower floor [2]</button>
+  </div>
+  <button class="btn" id="btnReset">Reset demo</button>
+  <p class="help"><b>Quest:</b> left stick walk · right stick snap-turn · <b>A/X</b> platform · <b>B/Y</b> pit · trigger reset after a fall.<br>
+  <b>Desktop:</b> WASD walk · drag to look · 1 platform · 2 floor · R reset.</p>
+</aside>
+<div id="hud"><p id="hudText">Stand on the near square platform, then raise the lift and lower the surrounding floor.</p></div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+
+var canvas=document.getElementById("gl");
+var errBox=document.getElementById("err");
+var hudText=document.getElementById("hudText");
+function $(id){return document.getElementById(id);}
+function showErr(msg){errBox.style.display="block";errBox.textContent=msg;}
+
+var gl=canvas.getContext("webgl",{antialias:true,alpha:false,xrCompatible:true})||
+       canvas.getContext("experimental-webgl",{antialias:true,alpha:false});
+if(!gl){showErr("WebGL is not available in this browser.");return;}
+
+/* ---------- math ---------- */
+function ident(){var m=new Float32Array(16);m[0]=m[5]=m[10]=m[15]=1;return m;}
+function mul(a,b){
+  var o=new Float32Array(16),c,r,k,s;
+  for(c=0;c<4;c++)for(r=0;r<4;r++){s=0;for(k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s;}
+  return o;
+}
+function trans(x,y,z){var m=ident();m[12]=x;m[13]=y;m[14]=z;return m;}
+function scale(x,y,z){var m=ident();m[0]=x;m[5]=y;m[10]=z;return m;}
+function rotX(a){var m=ident(),c=Math.cos(a),s=Math.sin(a);m[5]=c;m[6]=s;m[9]=-s;m[10]=c;return m;}
+function rotY(a){var m=ident(),c=Math.cos(a),s=Math.sin(a);m[0]=c;m[2]=-s;m[8]=s;m[10]=c;return m;}
+function persp(fovy,aspect,near,far){
+  var f=1/Math.tan(fovy/2),nf=1/(near-far),m=new Float32Array(16);
+  m[0]=f/aspect;m[5]=f;m[10]=(far+near)*nf;m[11]=-1;m[14]=2*far*near*nf;return m;
+}
+function lookAt(ex,ey,ez,cx,cy,cz,ux,uy,uz){
+  var zx=ex-cx,zy=ey-cy,zz=ez-cz,zl=Math.hypot(zx,zy,zz)||1;zx/=zl;zy/=zl;zz/=zl;
+  var xx=uy*zz-uz*zy,xy=uz*zx-ux*zz,xz=ux*zy-uy*zx,xl=Math.hypot(xx,xy,xz)||1;xx/=xl;xy/=xl;xz/=xl;
+  var yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;
+  var m=ident();
+  m[0]=xx;m[4]=xy;m[8]=xz;m[1]=yx;m[5]=yy;m[9]=yz;m[2]=zx;m[6]=zy;m[10]=zz;
+  m[12]=-(xx*ex+xy*ey+xz*ez);m[13]=-(yx*ex+yy*ey+yz*ez);m[14]=-(zx*ex+zy*ey+zz*ez);
+  return m;
+}
+function invertRigid(m){
+  var o=ident();
+  o[0]=m[0];o[1]=m[4];o[2]=m[8];
+  o[4]=m[1];o[5]=m[5];o[6]=m[9];
+  o[8]=m[2];o[9]=m[6];o[10]=m[10];
+  o[12]=-(o[0]*m[12]+o[4]*m[13]+o[8]*m[14]);
+  o[13]=-(o[1]*m[12]+o[5]*m[13]+o[9]*m[14]);
+  o[14]=-(o[2]*m[12]+o[6]*m[13]+o[10]*m[14]);
+  return o;
+}
+function invert4(m){
+  var inv=new Float32Array(16), det, i;
+  inv[0]=m[5]*m[10]*m[15]-m[5]*m[11]*m[14]-m[9]*m[6]*m[15]+m[9]*m[7]*m[14]+m[13]*m[6]*m[11]-m[13]*m[7]*m[10];
+  inv[4]=-m[4]*m[10]*m[15]+m[4]*m[11]*m[14]+m[8]*m[6]*m[15]-m[8]*m[7]*m[14]-m[12]*m[6]*m[11]+m[12]*m[7]*m[10];
+  inv[8]=m[4]*m[9]*m[15]-m[4]*m[11]*m[13]-m[8]*m[5]*m[15]+m[8]*m[7]*m[13]+m[12]*m[5]*m[11]-m[12]*m[7]*m[9];
+  inv[12]=-m[4]*m[9]*m[14]+m[4]*m[10]*m[13]+m[8]*m[5]*m[14]-m[8]*m[6]*m[13]-m[12]*m[5]*m[10]+m[12]*m[6]*m[9];
+  inv[1]=-m[1]*m[10]*m[15]+m[1]*m[11]*m[14]+m[9]*m[2]*m[15]-m[9]*m[3]*m[14]-m[13]*m[2]*m[11]+m[13]*m[3]*m[10];
+  inv[5]=m[0]*m[10]*m[15]-m[0]*m[11]*m[14]-m[8]*m[2]*m[15]+m[8]*m[3]*m[14]+m[12]*m[2]*m[11]-m[12]*m[3]*m[10];
+  inv[9]=-m[0]*m[9]*m[15]+m[0]*m[11]*m[13]+m[8]*m[1]*m[15]-m[8]*m[3]*m[13]-m[12]*m[1]*m[11]+m[12]*m[3]*m[9];
+  inv[13]=m[0]*m[9]*m[14]-m[0]*m[10]*m[13]-m[8]*m[1]*m[14]+m[8]*m[2]*m[13]+m[12]*m[1]*m[10]-m[12]*m[2]*m[9];
+  inv[2]=m[1]*m[6]*m[15]-m[1]*m[7]*m[14]-m[5]*m[2]*m[15]+m[5]*m[3]*m[14]+m[13]*m[2]*m[7]-m[13]*m[3]*m[6];
+  inv[6]=-m[0]*m[6]*m[15]+m[0]*m[7]*m[14]+m[4]*m[2]*m[15]-m[4]*m[3]*m[14]-m[12]*m[2]*m[7]+m[12]*m[3]*m[6];
+  inv[10]=m[0]*m[5]*m[15]-m[0]*m[7]*m[13]-m[4]*m[1]*m[15]+m[4]*m[3]*m[13]+m[12]*m[1]*m[7]-m[12]*m[3]*m[5];
+  inv[14]=-m[0]*m[5]*m[14]+m[0]*m[6]*m[13]+m[4]*m[1]*m[14]-m[4]*m[2]*m[13]-m[12]*m[1]*m[6]+m[12]*m[2]*m[5];
+  inv[3]=-m[1]*m[6]*m[11]+m[1]*m[7]*m[10]+m[5]*m[2]*m[11]-m[5]*m[3]*m[10]-m[9]*m[2]*m[7]+m[9]*m[3]*m[6];
+  inv[7]=m[0]*m[6]*m[11]-m[0]*m[7]*m[10]-m[4]*m[2]*m[11]+m[4]*m[3]*m[10]+m[8]*m[2]*m[7]-m[8]*m[3]*m[6];
+  inv[11]=-m[0]*m[5]*m[11]+m[0]*m[7]*m[9]+m[4]*m[1]*m[11]-m[4]*m[3]*m[9]-m[8]*m[1]*m[7]+m[8]*m[3]*m[5];
+  inv[15]=m[0]*m[5]*m[10]-m[0]*m[6]*m[9]-m[4]*m[1]*m[10]+m[4]*m[2]*m[9]+m[8]*m[1]*m[6]-m[8]*m[2]*m[5];
+  det=m[0]*inv[0]+m[1]*inv[4]+m[2]*inv[8]+m[3]*inv[12];
+  if(Math.abs(det)<1e-8)return ident();
+  det=1/det;for(i=0;i<16;i++)inv[i]*=det;return inv;
+}
+function xform(m,x,y,z){
+  return [m[0]*x+m[4]*y+m[8]*z+m[12], m[1]*x+m[5]*y+m[9]*z+m[13], m[2]*x+m[6]*y+m[10]*z+m[14]];
+}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function lerp(a,b,t){return a+(b-a)*t;}
+
+/* ---------- shaders ---------- */
+function makeShader(type,src){
+  var sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+function makeProgram(vs,fs){
+  var p=gl.createProgram();
+  gl.attachShader(p,makeShader(gl.VERTEX_SHADER,vs));
+  gl.attachShader(p,makeShader(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  var u={},a={},i,info;
+  for(i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++){info=gl.getActiveUniform(p,i);u[info.name]=gl.getUniformLocation(p,info.name);}
+  for(i=0;i<gl.getProgramParameter(p,gl.ACTIVE_ATTRIBUTES);i++){info=gl.getActiveAttrib(p,i);a[info.name]=gl.getAttribLocation(p,info.name);}
+  return {p:p,u:u,a:a};
+}
+var prog;
+try{
+  prog=makeProgram(
+    "attribute vec3 aPos;attribute vec3 aNrm;attribute vec2 aUv;"+
+    "uniform mat4 uMVP;uniform mat4 uModel;varying vec3 vN;varying vec3 vW;varying vec2 vUv;"+
+    "void main(){vN=mat3(uModel)*aNrm;vW=(uModel*vec4(aPos,1.0)).xyz;vUv=aUv;gl_Position=uMVP*vec4(aPos,1.0);}",
+    "precision mediump float;varying vec3 vN;varying vec3 vW;varying vec2 vUv;"+
+    "uniform sampler2D uTex;uniform vec3 uColor;uniform float uUseTex;uniform float uUnlit;uniform float uAlpha;"+
+    "uniform vec3 uLight;uniform vec3 uEye;"+
+    "void main(){"+
+    " vec3 n=normalize(vN);vec3 albedo=mix(uColor,texture2D(uTex,vUv).rgb,uUseTex);"+
+    " float ndl=max(dot(n,normalize(uLight)),0.0);"+
+    " float fill=max(dot(n,normalize(vec3(-0.4,0.2,0.6))),0.0)*0.18;"+
+    " vec3 lit=albedo*(0.28+0.62*ndl+fill);"+
+    " float spec=pow(max(dot(reflect(-normalize(uLight),n),normalize(uEye-vW)),0.0),28.0)*0.18;"+
+    " vec3 col=mix(lit+spec,albedo,uUnlit);"+
+    " gl_FragColor=vec4(col,uAlpha);"+
+    "}"
+  );
+}catch(e){showErr("Shader error: "+e.message);return;}
+
+var flashProg=makeProgram(
+  "attribute vec2 aPos;void main(){gl_Position=vec4(aPos,0.0,1.0);}",
+  "precision mediump float;uniform float uA;void main(){gl_FragColor=vec4(0.85,0.05,0.04,uA);}"
+);
+var flashBuf=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,flashBuf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+
+/* ---------- textures ---------- */
+function canvasTex(w,h,draw){
+  var c=document.createElement("canvas");c.width=w;c.height=h;
+  draw(c.getContext("2d"),w,h);
+  var t=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  t._canvas=c;return t;
+}
+function liveTex(w,h){
+  var t=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  return t;
+}
+var texWall=canvasTex(512,512,function(g,w,h){
+  g.fillStyle="#8ea0ad";g.fillRect(0,0,w,h);
+  var s=32,x,y;
+  for(y=0;y<h;y+=s)for(x=0;x<w;x+=s){
+    g.fillStyle=((x+y)/s)%2?"#9aadb8":"#8498a6";
+    g.fillRect(x+1,y+1,s-2,s-2);
+    g.strokeStyle="#6d818e";g.strokeRect(x+0.5,y+0.5,s-1,s-1);
+  }
+});
+var texFloor=canvasTex(512,512,function(g,w,h){
+  g.fillStyle="#2b3138";g.fillRect(0,0,w,h);
+  g.strokeStyle="#4a5560";g.lineWidth=2;
+  for(var i=0;i<=512;i+=64){g.beginPath();g.moveTo(i,0);g.lineTo(i,512);g.stroke();g.beginPath();g.moveTo(0,i);g.lineTo(512,i);g.stroke();}
+  g.fillStyle="#1f242a";for(var y=8;y<512;y+=64)for(var x=8;x<512;x+=64)g.fillRect(x,y,4,4);
+});
+var texPlat=canvasTex(512,512,function(g,w,h){
+  g.fillStyle="#3a424b";g.fillRect(0,0,w,h);
+  g.strokeStyle="#d7dde3";g.lineWidth=6;
+  for(var i=0;i<=512;i+=128){g.beginPath();g.moveTo(i,0);g.lineTo(i,512);g.stroke();g.beginPath();g.moveTo(0,i);g.lineTo(512,i);g.stroke();}
+  g.strokeStyle="#8b96a1";g.lineWidth=2;
+  for(i=64;i<512;i+=128){g.beginPath();g.moveTo(i,0);g.lineTo(i,512);g.stroke();g.beginPath();g.moveTo(0,i);g.lineTo(512,i);g.stroke();}
+});
+var texGrate=canvasTex(512,512,function(g,w,h){
+  g.fillStyle="#8b9096";g.fillRect(0,0,w,h);
+  g.fillStyle="#5d6369";
+  for(var y=0;y<512;y+=16)for(var x=0;x<512;x+=28)g.fillRect(x+4,y+3,20,10);
+  g.strokeStyle="#c5c9ce";g.lineWidth=3;g.strokeRect(2,2,508,508);
+});
+var texHazard=canvasTex(256,256,function(g,w,h){
+  g.fillStyle="#111";g.fillRect(0,0,w,h);
+  g.fillStyle="#f0c419";
+  for(var i=-256;i<512;i+=36){g.beginPath();g.moveTo(i,0);g.lineTo(i+18,0);g.lineTo(i+18-256,256);g.lineTo(i-256,256);g.fill();}
+});
+var texMetal=canvasTex(256,256,function(g,w,h){
+  g.fillStyle="#6d757c";g.fillRect(0,0,w,h);
+  g.fillStyle="#7d868e";for(var y=0;y<256;y+=8)g.fillRect(0,y,256,3);
+});
+var texWhite=canvasTex(4,4,function(g){g.fillStyle="#fff";g.fillRect(0,0,4,4);});
+var texScreen=liveTex(512,288);
+var recCanvas=document.createElement("canvas");recCanvas.width=512;recCanvas.height=64;
+var recCtx=recCanvas.getContext("2d");
+var texRec=gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D,texRec);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+
+function drawRecording(t){
+  recCtx.clearRect(0,0,512,64);
+  if(Math.floor(t)%2===0){
+    recCtx.fillStyle="#e23b32";recCtx.beginPath();recCtx.arc(28,32,12,0,Math.PI*2);recCtx.fill();
+    recCtx.fillStyle="#ff4a42";recCtx.font="bold 36px sans-serif";recCtx.fillText("RECORDING",52,46);
+  }
+  gl.bindTexture(gl.TEXTURE_2D,texRec);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,recCanvas);
+}
+
+/* ---------- mesh ---------- */
+function Mesh(){this.p=[];this.n=[];this.u=[];this.i=[];this.count=0;}
+Mesh.prototype.quad=function(a,b,c,d,n,uvs){
+  var base=this.p.length/3,pts=[a,b,c,d],k;
+  for(k=0;k<4;k++){
+    this.p.push(pts[k][0],pts[k][1],pts[k][2]);
+    this.n.push(n[0],n[1],n[2]);
+    this.u.push(uvs[k][0],uvs[k][1]);
+  }
+  this.i.push(base,base+1,base+2, base,base+2,base+3);
+};
+Mesh.prototype.box=function(x0,y0,z0,x1,y1,z1,uvScale){
+  uvScale=uvScale||1;
+  var sx=(x1-x0)*uvScale,sy=(y1-y0)*uvScale,sz=(z1-z0)*uvScale;
+  this.quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[0,0,1],[[0,0],[sx,0],[sx,sy],[0,sy]]);
+  this.quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[0,0,-1],[[0,0],[sx,0],[sx,sy],[0,sy]]);
+  this.quad([x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[-1,0,0],[[0,0],[sz,0],[sz,sy],[0,sy]]);
+  this.quad([x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[1,0,0],[[0,0],[sz,0],[sz,sy],[0,sy]]);
+  this.quad([x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0],[0,1,0],[[0,0],[sx,0],[sx,sz],[0,sz]]);
+  this.quad([x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],[0,-1,0],[[0,0],[sx,0],[sx,sz],[0,sz]]);
+};
+Mesh.prototype.upload=function(){
+  this.bp=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.bp);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(this.p),gl.STATIC_DRAW);
+  this.bn=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.bn);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(this.n),gl.STATIC_DRAW);
+  this.bu=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.bu);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(this.u),gl.STATIC_DRAW);
+  this.bi=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,this.bi);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(this.i),gl.STATIC_DRAW);
+  this.count=this.i.length;return this;
+};
+function drawMesh(mesh,model,view,proj,tex,color,unlit,alpha){
+  var mvp=mul(proj,mul(view,model));
+  gl.useProgram(prog.p);
+  gl.uniformMatrix4fv(prog.u.uMVP,false,mvp);
+  gl.uniformMatrix4fv(prog.u.uModel,false,model);
+  gl.uniform3fv(prog.u.uColor,color||[1,1,1]);
+  gl.uniform1f(prog.u.uUseTex,tex?1:0);
+  gl.uniform1f(prog.u.uUnlit,unlit?1:0);
+  gl.uniform1f(prog.u.uAlpha,alpha==null?1:alpha);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D,tex||texWhite);
+  gl.uniform1i(prog.u.uTex,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,mesh.bp);gl.enableVertexAttribArray(prog.a.aPos);gl.vertexAttribPointer(prog.a.aPos,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,mesh.bn);gl.enableVertexAttribArray(prog.a.aNrm);gl.vertexAttribPointer(prog.a.aNrm,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,mesh.bu);gl.enableVertexAttribArray(prog.a.aUv);gl.vertexAttribPointer(prog.a.aUv,2,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.bi);
+  gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);
+}
+
+/* ---------- world geometry, meters, Y up, user looks toward -Z ---------- */
+var ROOM={x:9.2,z0:-11.4,z1:8.4,h:12.2};
+var PIT={x:5.15,z:6.15};
+var PLAT=1.12, PLANK_W=0.23, PLANK_Z=1.18;
+var START={x:0,z:2.35};
+var LIFT_Y=7.0, PIT_Y=-8.1, MOVE_SPEED=2.0;
+var EDGE=0.4, STEP=0.3, GRAV=9.8, TERM=60, HARD=6.0;
+
+var meshRoom=new Mesh(), meshFloor=new Mesh(), meshPit=new Mesh(), meshPitWall=new Mesh(), meshPlat=new Mesh();
+var meshPlank=new Mesh(), meshHazard=new Mesh(), meshScreen=new Mesh(), meshBezel=new Mesh();
+var meshPanel=new Mesh(), meshRay=new Mesh(), meshLight=new Mesh(), meshLamp=new Mesh();
+
+function addFloorHole(mesh,x0,z0,x1,z1,hx,hz,y,uv){
+  mesh.quad([x0,y,z1],[x1,y,z1],[x1,y,hz],[x0,y,hz],[0,1,0],[[x0*uv,z1*uv],[x1*uv,z1*uv],[x1*uv,hz*uv],[x0*uv,hz*uv]]);
+  mesh.quad([x0,y,-hz],[x1,y,-hz],[x1,y,z0],[x0,y,z0],[0,1,0],[[x0*uv,-hz*uv],[x1*uv,-hz*uv],[x1*uv,z0*uv],[x0*uv,z0*uv]]);
+  mesh.quad([x0,y,hz],[-hx,y,hz],[-hx,y,-hz],[x0,y,-hz],[0,1,0],[[x0*uv,hz*uv],[-hx*uv,hz*uv],[-hx*uv,-hz*uv],[x0*uv,-hz*uv]]);
+  mesh.quad([hx,y,hz],[x1,y,hz],[x1,y,-hz],[hx,y,-hz],[0,1,0],[[hx*uv,hz*uv],[x1*uv,hz*uv],[x1*uv,-hz*uv],[hx*uv,-hz*uv]]);
+}
+addFloorHole(meshFloor,-ROOM.x,ROOM.z0,ROOM.x,ROOM.z1,PIT.x,PIT.z,0,0.35);
+meshRoom.quad([-ROOM.x,0,ROOM.z0],[ROOM.x,0,ROOM.z0],[ROOM.x,ROOM.h,ROOM.z0],[-ROOM.x,ROOM.h,ROOM.z0],[0,0,1],[[0,0],[6,0],[6,4],[0,4]]);
+meshRoom.quad([ROOM.x,0,ROOM.z1],[-ROOM.x,0,ROOM.z1],[-ROOM.x,ROOM.h,ROOM.z1],[ROOM.x,ROOM.h,ROOM.z1],[0,0,-1],[[0,0],[6,0],[6,4],[0,4]]);
+meshRoom.quad([-ROOM.x,0,ROOM.z1],[-ROOM.x,0,ROOM.z0],[-ROOM.x,ROOM.h,ROOM.z0],[-ROOM.x,ROOM.h,ROOM.z1],[1,0,0],[[0,0],[6,0],[6,4],[0,4]]);
+meshRoom.quad([ROOM.x,0,ROOM.z0],[ROOM.x,0,ROOM.z1],[ROOM.x,ROOM.h,ROOM.z1],[ROOM.x,ROOM.h,ROOM.z0],[-1,0,0],[[0,0],[6,0],[6,4],[0,4]]);
+meshRoom.quad([-ROOM.x,ROOM.h,ROOM.z1],[ROOM.x,ROOM.h,ROOM.z1],[ROOM.x,ROOM.h,ROOM.z0],[-ROOM.x,ROOM.h,ROOM.z0],[0,-1,0],[[0,0],[6,0],[6,6],[0,6]]);
+meshPit.quad([-PIT.x,0,PIT.z],[PIT.x,0,PIT.z],[PIT.x,0,-PIT.z],[-PIT.x,0,-PIT.z],[0,1,0],[[0,0],[4,0],[4,4],[0,4]]);
+meshPitWall.quad([-PIT.x,PIT_Y,PIT.z],[-PIT.x,0,PIT.z],[PIT.x,0,PIT.z],[PIT.x,PIT_Y,PIT.z],[0,0,-1],[[0,0],[4,0],[4,3],[0,3]]);
+meshPitWall.quad([PIT.x,PIT_Y,-PIT.z],[PIT.x,0,-PIT.z],[-PIT.x,0,-PIT.z],[-PIT.x,PIT_Y,-PIT.z],[0,0,1],[[0,0],[4,0],[4,3],[0,3]]);
+meshPitWall.quad([-PIT.x,PIT_Y,-PIT.z],[-PIT.x,0,-PIT.z],[-PIT.x,0,PIT.z],[-PIT.x,PIT_Y,PIT.z],[1,0,0],[[0,0],[4,0],[4,3],[0,3]]);
+meshPitWall.quad([PIT.x,PIT_Y,PIT.z],[PIT.x,0,PIT.z],[PIT.x,0,-PIT.z],[PIT.x,PIT_Y,-PIT.z],[-1,0,0],[[0,0],[4,0],[4,3],[0,3]]);
+meshPlat.box(-PLAT,-0.16,-PLAT,PLAT,0,PLAT,0.7);
+meshPlank.box(-PLANK_W,-0.07,-PLANK_Z,PLANK_W,0.02,PLANK_Z,1.4);
+function hazardStrip(x0,z0,x1,z1){
+  meshHazard.quad([x0,0.012,z1],[x1,0.012,z1],[x1,0.012,z0],[x0,0.012,z0],[0,1,0],[[0,0],[(x1-x0)*2,0],[(x1-x0)*2,(z1-z0)*2],[0,(z1-z0)*2]]);
+}
+hazardStrip(-PIT.x-0.18,-PIT.z-0.18,PIT.x+0.18,-PIT.z);
+hazardStrip(-PIT.x-0.18,PIT.z,PIT.x+0.18,PIT.z+0.18);
+hazardStrip(-PIT.x-0.18,-PIT.z,-PIT.x,PIT.z);
+hazardStrip(PIT.x,-PIT.z,PIT.x+0.18,PIT.z);
+meshScreen.quad([-1.15,-0.64,0],[1.15,-0.64,0],[1.15,0.64,0],[-1.15,0.64,0],[0,0,1],[[0,1],[1,1],[1,0],[0,0]]);
+meshBezel.box(-1.28,-0.78,-0.06,1.28,0.78,0,1);
+meshPanel.quad([-0.5,-0.5,0],[0.5,-0.5,0],[0.5,0.5,0],[-0.5,0.5,0],[0,0,1],[[0,1],[1,1],[1,0],[0,0]]);
+meshRay.box(-0.008,-0.008,-1.2,0.008,0.008,0,1);
+meshLight.box(-0.55,-0.04,-0.18,0.55,0.04,0.18,1);
+meshLamp.box(-1.6,-0.05,-0.08,1.6,0.08,0.08,1);
+[meshRoom,meshFloor,meshPit,meshPitWall,meshPlat,meshPlank,meshHazard,meshScreen,meshBezel,meshPanel,meshRay,meshLight,meshLamp].forEach(function(m){m.upload();});
+
+var panelCanvas=document.createElement("canvas");panelCanvas.width=1024;panelCanvas.height=512;
+var panelCtx=panelCanvas.getContext("2d");
+var texPanel=gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D,texPanel);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+
+function paintPanel(){
+  var g=panelCtx,w=1024,h=512;
+  g.fillStyle="#101820";g.fillRect(0,0,w,h);
+  g.fillStyle="#e8a33d";g.fillRect(0,0,w,10);
+  g.fillStyle="#f3f6fa";g.font="bold 42px sans-serif";g.fillText("Walk The Plank",36,70);
+  g.fillStyle="#c5d2e0";g.font="26px sans-serif";
+  g.fillText("Stand on a square platform. Raise the lift,",36,122);
+  g.fillText("lower the floor, then walk to the far side.",36,156);
+  g.fillText("A slight lean over the edge will not drop you.",36,190);
+  function btn(x,y,label,on){
+    g.fillStyle=on?"#e8a33d":"#243140";g.fillRect(x,y,300,78);
+    g.fillStyle=on?"#1a1206":"#eef3f8";g.font="bold 28px sans-serif";g.fillText(label,x+22,y+50);
+  }
+  btn(36,230,S.platformRaised?"Lower platform":"Raise platform",S.hoverBtn==="plat");
+  btn(360,230,S.pitLowered?"Raise floor":"Lower floor",S.hoverBtn==="pit");
+  btn(684,230,"Reset",S.hoverBtn==="reset");
+  g.fillStyle="#9fb0c3";g.font="24px sans-serif";
+  g.fillText("A/X platform    B/Y floor    trigger selects a button",36,360);
+  g.fillText("Left stick walk     right stick turn     walk in place if you can",36,400);
+  g.fillStyle=S.fallen?"#ff7a6e":"#35c9b8";
+  g.fillText(S.fallen?"You fell. Trigger or Reset to stand up again.":("Height "+S.bodyY.toFixed(2)+" m    floor "+S.pitY.toFixed(1)+" m"),36,460);
+  gl.bindTexture(gl.TEXTURE_2D,texPanel);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,panelCanvas);
+}
+
+/* ---------- audio ---------- */
+function makeAudio(src,loop,vol){
+  var a=new Audio(src);a.loop=!!loop;a.preload="auto";a.volume=vol==null?0.7:vol;return a;
+}
+var snd={
+  platRun:makeAudio("audio/platform_running.wav",true,0.5),
+  platStop:makeAudio("audio/platform_stop.wav",false,0.8),
+  pitRun:makeAudio("audio/pit_running.wav",true,0.5),
+  pitStop:makeAudio("audio/pit_stop.wav",false,0.8),
+  thud:makeAudio("audio/pit_thud.wav",false,0.9)
+};
+function unlockAudio(){
+  Object.keys(snd).forEach(function(k){try{snd[k].play().then(function(){snd[k].pause();snd[k].currentTime=0;}).catch(function(){});}catch(e){}});
+}
+function play(a){try{a.currentTime=0;a.play().catch(function(){});}catch(e){}}
+function stop(a){try{a.pause();}catch(e){}}
+
+/* ---------- state ---------- */
+var S={
+  started:false, presenting:false, xrSession:null, xrRef:null,
+  yaw:0, pitch:-0.08, eyeH:1.62,
+  locoX:0, locoZ:0, snapLock:false,
+  head:{x:START.x,y:1.62,z:START.z},
+  bodyY:0, vel:0, falling:false, fallen:false, flash:0,
+  liftY:0, pitY:0, liftTarget:0, pitTarget:0,
+  platformRaised:false, pitLowered:false, movingPlat:false, movingPit:false,
+  keys:{}, dragging:false, lastMX:0, lastMY:0,
+  hoverBtn:null, panelDirty:true, recBlink:0,
+  origin:{x:0,y:0,z:0}, calYaw:0, lastT:performance.now()
+};
+paintPanel();
+
+function inRect(x,z,x0,z0,x1,z1,buf){
+  buf=buf||0;return x>=x0-buf&&x<=x1+buf&&z>=z0-buf&&z<=z1+buf;
+}
+function onWalkway(x,z,buf){
+  return inRect(x,z,-PLAT,START.z-PLAT,PLAT,START.z+PLAT,buf)||
+         inRect(x,z,-PLAT,-START.z-PLAT,PLAT,-START.z+PLAT,buf)||
+         inRect(x,z,-PLANK_W,-PLANK_Z,PLANK_W,PLANK_Z,buf);
+}
+function overPit(x,z){return Math.abs(x)<=PIT.x && Math.abs(z)<=PIT.z;}
+function groundAt(x,z){
+  var samples=[[x,z],[x+EDGE,z],[x-EDGE,z],[x,z+EDGE],[x,z-EDGE]];
+  var best=-999,i,h,center=null;
+  for(i=0;i<samples.length;i++){
+    if(onWalkway(samples[i][0],samples[i][1],0)) h=S.liftY;
+    else if(overPit(samples[i][0],samples[i][1])) h=S.pitY;
+    else h=0;
+    if(i===0)center=h;
+    if(h>best)best=h;
+  }
+  if(center+STEP>best)return center;
+  return best;
+}
+function setHud(msg){hudText.innerHTML=msg;}
+
+function togglePlatform(){
+  if(S.movingPlat)return;
+  S.platformRaised=!S.platformRaised;
+  S.liftTarget=S.platformRaised?LIFT_Y:0;
+  S.movingPlat=true;stop(snd.platRun);play(snd.platRun);
+  S.panelDirty=true;
+}
+function togglePit(){
+  if(S.movingPit)return;
+  S.pitLowered=!S.pitLowered;
+  S.pitTarget=S.pitLowered?PIT_Y:0;
+  S.movingPit=true;stop(snd.pitRun);play(snd.pitRun);
+  S.panelDirty=true;
+}
+function resetDemo(){
+  S.liftTarget=0;S.pitTarget=0;S.platformRaised=false;S.pitLowered=false;
+  S.movingPlat=S.liftY!==0;S.movingPit=S.pitY!==0;
+  if(S.movingPlat){stop(snd.platRun);play(snd.platRun);}
+  if(S.movingPit){stop(snd.pitRun);play(snd.pitRun);}
+  S.locoX=0;S.locoZ=0;S.vel=0;S.falling=false;S.fallen=false;S.flash=0;
+  S.bodyY=groundAt(S.head.x,S.head.z);
+  S.panelDirty=true;
+  setHud("Stand on the near square platform, then raise the lift and lower the surrounding floor.");
+}
+
+function moveToward(cur,target,dt){
+  var d=target-cur, step=MOVE_SPEED*dt;
+  if(Math.abs(d)<=step)return target;
+  return cur+Math.sign(d)*step;
+}
+
+function updateMotion(dt){
+  var prevLift=S.liftY, prevPit=S.pitY;
+  S.liftY=moveToward(S.liftY,S.liftTarget,dt);
+  S.pitY=moveToward(S.pitY,S.pitTarget,dt);
+  if(S.movingPlat && S.liftY===S.liftTarget){S.movingPlat=false;stop(snd.platRun);play(snd.platStop);}
+  if(S.movingPit && S.pitY===S.pitTarget){S.movingPit=false;stop(snd.pitRun);play(snd.pitStop);}
+
+  var g=groundAt(S.head.x,S.head.z);
+  var ride=(Math.abs(S.bodyY-prevLift)<0.08 && onWalkway(S.head.x,S.head.z,EDGE));
+  if(ride && !S.falling){
+    S.bodyY+= (S.liftY-prevLift);
+    g=groundAt(S.head.x,S.head.z);
+  }
+  if(!S.falling && S.bodyY>g+0.04){S.falling=true;}
+  if(S.falling){
+    S.vel=Math.min(S.vel+GRAV*dt,TERM);
+    S.bodyY-=S.vel*dt;
+    if(S.bodyY<=g){
+      var impact=S.vel;
+      S.bodyY=g;S.vel=0;S.falling=false;
+      if(impact>HARD){
+        S.flash=0.5;S.fallen=true;play(snd.thud);
+        setHud("You fell. Press <b>R</b> or the trigger to reset.");
+        S.panelDirty=true;
+      }
+    }
+  }else{
+    if(S.bodyY<g)S.bodyY=g;
+    else if(g>S.bodyY-0.02)S.bodyY=lerp(S.bodyY,g,1);
+    else if(Math.abs(S.bodyY-g)<0.12)S.bodyY=g;
+  }
+  if(S.flash>0)S.flash=Math.max(0,S.flash-dt*0.2);
+}
+
+function applyDesktopMove(dt){
+  var sp=1.55, f=0, s=0;
+  if(S.keys.KeyW||S.keys.ArrowUp)f+=1;
+  if(S.keys.KeyS||S.keys.ArrowDown)f-=1;
+  if(S.keys.KeyA||S.keys.ArrowLeft)s-=1;
+  if(S.keys.KeyD||S.keys.ArrowRight)s+=1;
+  if(!f&&!s)return;
+  var n=Math.hypot(f,s)||1;f/=n;s/=n;
+  var cy=Math.cos(S.yaw), sy=Math.sin(S.yaw);
+  S.head.x += (sy*f + cy*s)*sp*dt;
+  S.head.z += (-cy*f + sy*s)*sp*dt;
+}
+
+/* ---------- camera FBO ---------- */
+var camFbo=gl.createFramebuffer();
+var camDepth=gl.createRenderbuffer();
+gl.bindRenderbuffer(gl.RENDERBUFFER,camDepth);
+gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,512,288);
+gl.bindFramebuffer(gl.FRAMEBUFFER,camFbo);
+gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texScreen,0);
+gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,camDepth);
+gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+
+var CAM={x:-7.4,y:8.6,z:7.2};
+
+function drawWorld(view,proj,eye,skipScreen){
+  gl.useProgram(prog.p);
+  gl.uniform3fv(prog.u.uLight,[0.35,0.86,0.28]);
+  gl.uniform3fv(prog.u.uEye,eye);
+  var I=ident();
+  drawMesh(meshRoom,I,view,proj,texWall,[1,1,1],false);
+  drawMesh(meshFloor,I,view,proj,texFloor,[1,1,1],false);
+  drawMesh(meshHazard,I,view,proj,texHazard,[1,1,1],false);
+  drawMesh(meshPitWall,ident(),view,proj,texWall,[0.78,0.84,0.88],false);
+  drawMesh(meshPit,trans(0,S.pitY,0),view,proj,texFloor,[0.85,0.88,0.9],false);
+  var platM=trans(0,S.liftY,0);
+  drawMesh(meshPlat,mul(platM,trans(0,0,START.z)),view,proj,texPlat,[1,1,1],false);
+  drawMesh(meshPlat,mul(platM,trans(0,0,-START.z)),view,proj,texPlat,[1,1,1],false);
+  drawMesh(meshPlank,platM,view,proj,texGrate,[1,1,1],false);
+  drawMesh(meshLight,trans(-3.4,ROOM.h-0.08,-4.2),view,proj,texWhite,[1,0.97,0.86],true);
+  drawMesh(meshLight,trans(3.4,ROOM.h-0.08,-4.2),view,proj,texWhite,[1,0.97,0.86],true);
+  drawMesh(meshLight,trans(-3.4,ROOM.h-0.08,3.4),view,proj,texWhite,[1,0.97,0.86],true);
+  drawMesh(meshLight,trans(3.4,ROOM.h-0.08,3.4),view,proj,texWhite,[1,0.97,0.86],true);
+  drawMesh(meshLamp,trans(0,6.4,ROOM.z0+0.12),view,proj,texWhite,[0.95,0.97,1],true);
+  if(!skipScreen){
+    var screenM=mul(trans(-ROOM.x+0.18,6.3,-1.4),rotY(Math.PI/2));
+    drawMesh(meshBezel,screenM,view,proj,texHazard,[1,1,1],false);
+    drawMesh(meshScreen,mul(screenM,trans(0,0,0.07)),view,proj,texScreen,[1,1,1],true);
+    drawMesh(meshPanel,mul(screenM,mul(trans(0,0.86,0.08),scale(1.5,0.18,1))),view,proj,texRec,[1,1,1],true,1);
+  }
+}
+
+function drawInstruction(view,proj){
+  var m=mul(trans(0.0, S.bodyY+1.72, START.z-1.85), mul(rotX(0.04), scale(0.92,0.46,1)));
+  drawMesh(meshPanel,m,view,proj,texPanel,[1,1,1],true,1);
+  S.panelModel=m;
+}
+
+function renderCamera(){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,camFbo);
+  gl.viewport(0,0,512,288);
+  gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
+  gl.clearColor(0.12,0.16,0.2,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  var view=lookAt(CAM.x,CAM.y,CAM.z,S.head.x,S.bodyY+1.3,S.head.z,0,1,0);
+  var proj=persp(1.05,512/288,0.08,80);
+  drawWorld(view,proj,[CAM.x,CAM.y,CAM.z],true);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+
+function drawFlash(alpha){
+  if(alpha<=0)return;
+  gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(flashProg.p);
+  gl.uniform1f(flashProg.u.uA,alpha);
+  gl.bindBuffer(gl.ARRAY_BUFFER,flashBuf);
+  gl.enableVertexAttribArray(flashProg.a.aPos);
+  gl.vertexAttribPointer(flashProg.a.aPos,2,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);
+}
+
+function renderView(view,proj,eye,vp,showPanel){
+  gl.viewport(vp.x,vp.y,vp.w,vp.h);
+  gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);
+  gl.clearColor(0.11,0.14,0.18,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  drawWorld(view,proj,eye,false);
+  if(showPanel)drawInstruction(view,proj);
+  drawFlash(S.flash);
+}
+
+function resize(){
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  var w=Math.floor(canvas.clientWidth*dpr), h=Math.floor(canvas.clientHeight*dpr);
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+}
+
+function desktopFrame(now){
+  requestAnimationFrame(desktopFrame);
+  if(S.presenting)return;
+  try{
+    var dt=Math.min(0.05,(now-S.lastT)/1000);S.lastT=now;
+    resize();
+    if(S.started){
+      applyDesktopMove(dt);
+      updateMotion(dt);
+    }
+    S.head.y=S.bodyY+S.eyeH;
+    drawRecording(now/1000);
+  if(S.panelDirty||now-S.recBlink>250){paintPanel();S.panelDirty=false;S.recBlink=now;}
+  renderCamera();
+  var cy=Math.cos(S.yaw), sy=Math.sin(S.yaw), cp=Math.cos(S.pitch), sp=Math.sin(S.pitch);
+    var fx=sy*cp, fy=sp, fz=-cy*cp;
+    var view=lookAt(S.head.x,S.head.y,S.head.z, S.head.x+fx,S.head.y+fy,S.head.z+fz, 0,1,0);
+    var proj=persp(1.15, canvas.width/Math.max(canvas.height,1), 0.05, 80);
+    renderView(view,proj,[S.head.x,S.head.y,S.head.z],{x:0,y:0,w:canvas.width,h:canvas.height},true);
+  }catch(e){showErr(e.stack||e.message);}
+}
+
+/* ---------- XR ---------- */
+function xrStatus(html){$("xrStatus").innerHTML=html;}
+function checkXR(){
+  if(!window.isSecureContext){
+    xrStatus("<span class='bad'>Not a secure context.</span> Quest Browser needs the GitHub Pages HTTPS link. Desktop preview still works.");
+    return;
+  }
+  if(!navigator.xr){
+    xrStatus("<span class='bad'>No WebXR here.</span> Open this page in Quest Browser. Desktop preview still works.");
+    return;
+  }
+  navigator.xr.isSessionSupported("immersive-vr").then(function(ok){
+    if(ok){xrStatus("<span class='ok'>WebXR immersive-vr is supported.</span> Tap Enter VR.");$("btnVR").disabled=false;}
+    else xrStatus("<span class='bad'>immersive-vr is not supported here.</span> Use Quest Browser for the headset.");
+  }).catch(function(err){xrStatus("<span class='bad'>WebXR check failed:</span> "+err.message);});
+}
+
+var prevXR={};
+function pollXR(session,frame){
+  var i,src,gp,ax,j,key,down,hx,hz;
+  var yaw=S.calYaw;
+  for(i=0;i<session.inputSources.length;i++){
+    src=session.inputSources[i];gp=src.gamepad;if(!gp)continue;
+    ax=gp.axes||[];
+    var sx=ax.length>2?ax[2]:ax[0]||0;
+    var sy=ax.length>3?ax[3]:ax[1]||0;
+    if(src.handedness==="left"){
+      if(Math.hypot(sx,sy)>0.18){
+        var cy=Math.cos(yaw), sn=Math.sin(yaw);
+        var fwd=-sy;
+        S.locoX += (sn*fwd + cy*sx)*1.45*(1/72);
+        S.locoZ += (-cy*fwd + sn*sx)*1.45*(1/72);
+      }
+    }else if(src.handedness==="right"){
+      if(!S.snapLock && Math.abs(sx)>0.7){S.calYaw += (sx>0?-1:1)*Math.PI/6;S.snapLock=true;}
+      if(Math.abs(sx)<0.3)S.snapLock=false;
+    }
+    var map={0:"trigger",4:"plat",5:"pit"};
+    for(j in map){
+      down=!!(gp.buttons[j]&&gp.buttons[j].pressed);
+      key=src.handedness+":"+j;
+      if(down&&!prevXR[key]){
+        if(map[j]==="plat")togglePlatform();
+        else if(map[j]==="pit")togglePit();
+        else if(map[j]==="trigger"){
+          if(S.hoverBtn==="plat")togglePlatform();
+          else if(S.hoverBtn==="pit")togglePit();
+          else if(S.hoverBtn==="reset"||S.fallen)resetDemo();
+        }
+      }
+      prevXR[key]=down;
+    }
+  }
+  if(frame)pickPanel(session,frame);
+}
+function pickPanel(session,frame){
+  S.hoverBtn=null;
+  if(!S.panelModel||!S.xrRef)return;
+  var i,src,pose,o,d,inv,lo,ld,t,hit,lx,ly;
+  for(i=0;i<session.inputSources.length;i++){
+    src=session.inputSources[i];
+    if(!src.targetRaySpace)continue;
+    pose=frame.getPose(src.targetRaySpace,S.xrRef);if(!pose)continue;
+    o=pose.transform.position;
+    d=rotateQuat(pose.transform.orientation,0,0,-1);
+    var worldO=worldFromXR(o.x,o.y,o.z);
+    worldO[0]+=S.locoX; worldO[2]+=S.locoZ;
+    var worldD=dirFromXR(d);
+    inv=invert4(S.panelModel);
+    lo=xform(inv,worldO[0],worldO[1],worldO[2]);
+    var tip=xform(inv,worldO[0]+worldD[0],worldO[1]+worldD[1],worldO[2]+worldD[2]);
+    ld=[tip[0]-lo[0],tip[1]-lo[1],tip[2]-lo[2]];
+    if(Math.abs(ld[2])<1e-5)continue;
+    t=-lo[2]/ld[2];
+    if(t<0.05||t>6)continue;
+    hit=[lo[0]+ld[0]*t, lo[1]+ld[1]*t];
+    if(Math.abs(hit[0])>0.5||Math.abs(hit[1])>0.5)continue;
+    lx=(hit[0]+0.5); ly=(0.5-hit[1]);
+    if(ly>0.45&&ly<0.61){
+      if(lx<0.34)S.hoverBtn="plat";
+      else if(lx<0.66)S.hoverBtn="pit";
+      else S.hoverBtn="reset";
+    }
+    S.panelDirty=true;
+    break;
+  }
+}
+function rotateQuat(q,x,y,z){
+  var ix=q.w*x+q.y*z-q.z*y, iy=q.w*y+q.z*x-q.x*z, iz=q.w*z+q.x*y-q.y*x, iw=-q.x*x-q.y*y-q.z*z;
+  return [ix*q.w+iw*-q.x+iy*-q.z-iz*-q.y, iy*q.w+iw*-q.y+iz*-q.x-ix*-q.z, iz*q.w+iw*-q.z+ix*-q.y-iy*-q.x];
+}
+function worldFromXR(x,y,z){
+  var dx=x-S.origin.x, dy=y-S.origin.y, dz=z-S.origin.z;
+  var c=Math.cos(S.calYaw), s=Math.sin(S.calYaw);
+  return [START.x + c*dx + s*dz, dy, START.z + (-s*dx + c*dz)];
+}
+function dirFromXR(d){
+  var c=Math.cos(S.calYaw), s=Math.sin(S.calYaw);
+  return [c*d[0]+s*d[2], d[1], -s*d[0]+c*d[2]];
+}
+
+function onXRSession(session){
+  S.xrSession=session;S.started=true;unlockAudio();
+  session.addEventListener("end",function(){
+    S.presenting=false;S.xrSession=null;S.xrRef=null;
+    document.body.classList.remove("vr");
+    xrStatus("<span class='ok'>VR session ended.</span> You can enter VR again.");
+  });
+  var setup=function(){
+    var layer=new XRWebGLLayer(session,gl,{antialias:true});
+    session.updateRenderState({baseLayer:layer,depthNear:0.05,depthFar:80});
+    var start=function(ref){
+      S.xrRef=ref;S.presenting=true;document.body.classList.add("vr");
+      session.requestAnimationFrame(xrFrame);
+    };
+    session.requestReferenceSpace("local-floor").then(start).catch(function(){
+      session.requestReferenceSpace("local").then(start);
+    });
+  };
+  if(gl.makeXRCompatible)gl.makeXRCompatible().then(setup).catch(setup);else setup();
+}
+var xrCalibrated=false;
+function xrFrame(time,frame){
+  var session=frame.session;
+  session.requestAnimationFrame(xrFrame);
+  pollXR(session,frame);
+  var now=time;
+  var dt=Math.min(0.05,(now-S.lastT)/1000);S.lastT=now;
+  var pose=frame.getViewerPose(S.xrRef);
+  if(!pose)return;
+  var p=pose.transform.position;
+  if(!xrCalibrated){
+    S.origin={x:p.x,y:p.y,z:p.z};S.calYaw=0;xrCalibrated=true;
+    S.locoX=0;S.locoZ=0;S.bodyY=0;S.vel=0;S.falling=false;
+  }
+  var w=worldFromXR(p.x,p.y,p.z);
+  S.head.x=w[0]+S.locoX; S.head.z=w[2]+S.locoZ; S.head.y=w[1];
+  updateMotion(dt);
+  drawRecording(now/1000);
+  if(S.panelDirty||now-S.recBlink>250){paintPanel();S.panelDirty=false;S.recBlink=now;}
+  renderCamera();
+  var layer=session.renderState.baseLayer;
+  gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
+  var i,view,vp,viewM,proj,eye;
+  for(i=0;i<pose.views.length;i++){
+    view=pose.views[i];
+    vp=layer.getViewport(view);
+    // Map XR view into world: apply calibration yaw, start offset, locomotion, fall.
+    eye=[S.head.x, S.bodyY + (p.y - S.origin.y), S.head.z];
+    var q=view.transform.orientation;
+    var fwd=dirFromXR(rotateQuat(q,0,0,-1));
+    var up=dirFromXR(rotateQuat(q,0,1,0));
+    viewM=lookAt(eye[0],eye[1],eye[2], eye[0]+fwd[0],eye[1]+fwd[1],eye[2]+fwd[2], up[0],up[1],up[2]);
+    proj=view.projectionMatrix;
+    renderView(viewM,proj,eye,{x:vp.x,y:vp.y,w:vp.width,h:vp.height},true);
+  }
+}
+
+/* ---------- input ---------- */
+function startDesktop(){S.started=true;unlockAudio();setHud("Desktop preview running. Walk with <b>WASD</b>. Raise the platform with <b>1</b> and lower the floor with <b>2</b>.");}
+$("btnStart").onclick=function(){startDesktop();this.blur();};
+$("btnPlat").onclick=function(){startDesktop();togglePlatform();this.blur();};
+$("btnPit").onclick=function(){startDesktop();togglePit();this.blur();};
+$("btnReset").onclick=function(){startDesktop();resetDemo();this.blur();};
+$("btnVR").onclick=function(){
+  if(!navigator.xr)return;
+  navigator.xr.requestSession("immersive-vr",{optionalFeatures:["local-floor","bounded-floor"]})
+    .then(onXRSession).catch(function(err){xrStatus("<span class='bad'>Could not start VR:</span> "+err.message);});
+  this.blur();
+};
+window.addEventListener("keydown",function(e){
+  S.keys[e.code]=true;
+  if(e.code==="Digit1"){startDesktop();togglePlatform();}
+  if(e.code==="Digit2"){startDesktop();togglePit();}
+  if(e.code==="KeyR"){startDesktop();resetDemo();}
+});
+window.addEventListener("keyup",function(e){S.keys[e.code]=false;});
+canvas.addEventListener("pointerdown",function(e){S.dragging=true;S.lastMX=e.clientX;S.lastMY=e.clientY;canvas.setPointerCapture(e.pointerId);startDesktop();});
+canvas.addEventListener("pointerup",function(){S.dragging=false;});
+canvas.addEventListener("pointermove",function(e){
+  if(!S.dragging||S.presenting)return;
+  S.yaw += (e.clientX-S.lastMX)*0.005;
+  S.pitch = clamp(S.pitch - (e.clientY-S.lastMY)*0.005, -1.2, 1.2);
+  S.lastMX=e.clientX;S.lastMY=e.clientY;
+});
+
+S.head.x=START.x;S.head.z=START.z;S.bodyY=0;
+checkXR();
+requestAnimationFrame(desktopFrame);
+})();
+</script>
+</body>
+</html>
