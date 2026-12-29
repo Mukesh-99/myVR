@@ -55,7 +55,7 @@
     <button class="btn" id="btnPit">Lower floor [2]</button>
   </div>
   <button class="btn" id="btnReset">Reset demo</button>
-  <p class="help"><b>Quest:</b> left stick walk · right stick snap-turn · <b>A/X</b> platform · <b>B/Y</b> pit · trigger reset after a fall.<br>
+  <p class="help"><b>Quest:</b> first stand on the real floor and pull the trigger to calibrate ground. Then point a controller ray at the panel and pull the trigger. Left stick walks, right stick snap-turns.<br>
   <b>Desktop:</b> WASD walk · drag to look · 1 platform · 2 floor · R reset.</p>
 </aside>
 <div id="hud"><p id="hudText">Stand on the near square platform, then raise the lift and lower the surrounding floor.</p></div>
@@ -322,6 +322,7 @@ var EDGE=0.4, STEP=0.3, GRAV=9.8, TERM=60, HARD=6.0;
 var meshRoom=new Mesh(), meshFloor=new Mesh(), meshPit=new Mesh(), meshPitWall=new Mesh(), meshPlat=new Mesh();
 var meshPlank=new Mesh(), meshHazard=new Mesh(), meshScreen=new Mesh(), meshBezel=new Mesh();
 var meshPanel=new Mesh(), meshRay=new Mesh(), meshLight=new Mesh(), meshLamp=new Mesh();
+var meshMark=new Mesh(), meshCtrl=new Mesh(), meshDot=new Mesh();
 
 function addFloorHole(mesh,x0,z0,x1,z1,hx,hz,y,uv){
   mesh.quad([x0,y,z1],[x1,y,z1],[x1,y,hz],[x0,y,hz],[0,1,0],[[x0*uv,z1*uv],[x1*uv,z1*uv],[x1*uv,hz*uv],[x0*uv,hz*uv]]);
@@ -352,10 +353,13 @@ hazardStrip(PIT.x,-PIT.z,PIT.x+0.18,PIT.z);
 meshScreen.quad([-1.15,-0.64,0],[1.15,-0.64,0],[1.15,0.64,0],[-1.15,0.64,0],[0,0,1],[[0,1],[1,1],[1,0],[0,0]]);
 meshBezel.box(-1.28,-0.78,-0.06,1.28,0.78,0,1);
 meshPanel.quad([-0.5,-0.5,0],[0.5,-0.5,0],[0.5,0.5,0],[-0.5,0.5,0],[0,0,1],[[0,1],[1,1],[1,0],[0,0]]);
-meshRay.box(-0.008,-0.008,-1.2,0.008,0.008,0,1);
+meshRay.box(-0.006,-0.006,-1,0.006,0.006,0,1);
+meshCtrl.box(-0.025,-0.02,-0.07,0.025,0.02,0.03,1);
+meshDot.box(-0.018,-0.018,-0.018,0.018,0.018,0.018,1);
+meshMark.quad([-0.55,0.015,0.55],[0.55,0.015,0.55],[0.55,0.015,-0.55],[-0.55,0.015,-0.55],[0,1,0],[[0,0],[1,0],[1,1],[0,1]]);
 meshLight.box(-0.55,-0.04,-0.18,0.55,0.04,0.18,1);
 meshLamp.box(-1.6,-0.05,-0.08,1.6,0.08,0.08,1);
-[meshRoom,meshFloor,meshPit,meshPitWall,meshPlat,meshPlank,meshHazard,meshScreen,meshBezel,meshPanel,meshRay,meshLight,meshLamp].forEach(function(m){m.upload();});
+[meshRoom,meshFloor,meshPit,meshPitWall,meshPlat,meshPlank,meshHazard,meshScreen,meshBezel,meshPanel,meshRay,meshLight,meshLamp,meshMark,meshCtrl,meshDot].forEach(function(m){m.upload();});
 
 var panelCanvas=document.createElement("canvas");panelCanvas.width=1024;panelCanvas.height=512;
 var panelCtx=panelCanvas.getContext("2d");
@@ -370,23 +374,48 @@ function paintPanel(){
   var g=panelCtx,w=1024,h=512;
   g.fillStyle="#101820";g.fillRect(0,0,w,h);
   g.fillStyle="#e8a33d";g.fillRect(0,0,w,10);
-  g.fillStyle="#f3f6fa";g.font="bold 42px sans-serif";g.fillText("Walk The Plank",36,70);
-  g.fillStyle="#c5d2e0";g.font="26px sans-serif";
-  g.fillText("Stand on a square platform. Raise the lift,",36,122);
-  g.fillText("lower the floor, then walk to the far side.",36,156);
-  g.fillText("A slight lean over the edge will not drop you.",36,190);
-  function btn(x,y,label,on){
-    g.fillStyle=on?"#e8a33d":"#243140";g.fillRect(x,y,300,78);
-    g.fillStyle=on?"#1a1206":"#eef3f8";g.font="bold 28px sans-serif";g.fillText(label,x+22,y+50);
+  S.buttons=[];
+  function btn(id,x,y,bw,bh,label){
+    var on=S.hoverBtn===id;
+    g.fillStyle=on?"#e8a33d":"#243140";g.fillRect(x,y,bw,bh);
+    g.fillStyle=on?"#1a1206":"#eef3f8";g.font="bold 28px sans-serif";g.fillText(label,x+18,y+bh*0.64);
+    S.buttons.push({id:id,x0:x/w,y0:y/h,x1:(x+bw)/w,y1:(y+bh)/h});
   }
-  btn(36,230,S.platformRaised?"Lower platform":"Raise platform",S.hoverBtn==="plat");
-  btn(360,230,S.pitLowered?"Raise floor":"Lower floor",S.hoverBtn==="pit");
-  btn(684,230,"Reset",S.hoverBtn==="reset");
-  g.fillStyle="#9fb0c3";g.font="24px sans-serif";
-  g.fillText("A/X platform    B/Y floor    trigger selects a button",36,360);
-  g.fillText("Left stick walk     right stick turn     walk in place if you can",36,400);
-  g.fillStyle=S.fallen?"#ff7a6e":"#35c9b8";
-  g.fillText(S.fallen?"You fell. Trigger or Reset to stand up again.":("Height "+S.bodyY.toFixed(2)+" m    floor "+S.pitY.toFixed(1)+" m"),36,460);
+  if((S.presenting||S.calPreview) && S.phase!=="task"){
+    g.fillStyle="#f3f6fa";g.font="bold 42px sans-serif";g.fillText("Ground calibration",36,68);
+    g.fillStyle="#c5d2e0";g.font="26px sans-serif";
+    g.fillText("Stand on the real floor. Look toward the plank.",36,118);
+    g.fillText("Pull the trigger to match your ground to the task floor.",36,154);
+    g.fillStyle="#35c9b8";g.font="26px sans-serif";
+    g.fillText("Headset height above floor: "+S.eyeAboveFloor.toFixed(2)+" m",36,198);
+    g.fillStyle="#9fb0c3";g.font="24px sans-serif";
+    g.fillText(S.floorMatched?"Ground matched. Adjust if your feet do not meet the floor.":"The yellow square on the floor is the task ground.",36,236);
+    if(!S.floorMatched){
+      btn("cal",36,270,460,84,"Calibrate ground");
+      btn("start",524,270,464,84,"Start task");
+    }else{
+      btn("down",36,270,300,84,"Floor down");
+      btn("up",360,270,300,84,"Floor up");
+      btn("start",684,270,304,84,"Start task");
+    }
+    g.fillStyle="#9fb0c3";g.font="24px sans-serif";
+    g.fillText("Point a controller ray at a button, then pull the trigger.",36,400);
+    g.fillText("Floor offset "+(S.floorNudge*100).toFixed(0)+" cm     space "+S.refKind,36,444);
+  }else{
+    g.fillStyle="#f3f6fa";g.font="bold 42px sans-serif";g.fillText("Walk The Plank",36,64);
+    g.fillStyle="#c5d2e0";g.font="26px sans-serif";
+    g.fillText("Stand on the square platform. Raise the lift, lower",36,112);
+    g.fillText("the floor, then walk across. A slight lean is safe.",36,148);
+    btn("plat",36,180,300,78,S.platformRaised?"Lower platform":"Raise platform");
+    btn("pit",360,180,300,78,S.pitLowered?"Raise floor":"Lower floor");
+    btn("reset",684,180,300,78,"Reset");
+    if(S.presenting)btn("recal",36,276,300,70,"Recalibrate");
+    g.fillStyle="#9fb0c3";g.font="24px sans-serif";
+    g.fillText("Point the ray at a button and pull the trigger.",36,380);
+    g.fillText("Left stick walk     right stick turn",36,418);
+    g.fillStyle=S.fallen?"#ff7a6e":"#35c9b8";
+    g.fillText(S.fallen?"You fell. Trigger Reset to stand up again.":("Platform "+S.bodyY.toFixed(2)+" m     pit "+S.pitY.toFixed(1)+" m"),36,462);
+  }
   gl.bindTexture(gl.TEXTURE_2D,texPanel);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,panelCanvas);
 }
@@ -419,7 +448,9 @@ var S={
   platformRaised:false, pitLowered:false, movingPlat:false, movingPit:false,
   keys:{}, dragging:false, lastMX:0, lastMY:0,
   hoverBtn:null, panelDirty:true, recBlink:0,
-  origin:{x:0,y:0,z:0}, calYaw:0, lastT:performance.now()
+  origin:{x:0,y:0,z:0}, calYaw:0, lastT:performance.now(),
+  phase:"task", floorY:0, floorNudge:0, floorMatched:false, refKind:"local-floor",
+  eyeAboveFloor:1.62, buttons:[], rays:[], lastHeadQ:null
 };
 paintPanel();
 
@@ -447,15 +478,16 @@ function groundAt(x,z){
 }
 function setHud(msg){hudText.innerHTML=msg;}
 
+function taskReady(){return !S.presenting || S.phase==="task";}
 function togglePlatform(){
-  if(S.movingPlat)return;
+  if(!taskReady()||S.movingPlat)return;
   S.platformRaised=!S.platformRaised;
   S.liftTarget=S.platformRaised?LIFT_Y:0;
   S.movingPlat=true;stop(snd.platRun);play(snd.platRun);
   S.panelDirty=true;
 }
 function togglePit(){
-  if(S.movingPit)return;
+  if(!taskReady()||S.movingPit)return;
   S.pitLowered=!S.pitLowered;
   S.pitTarget=S.pitLowered?PIT_Y:0;
   S.movingPit=true;stop(snd.pitRun);play(snd.pitRun);
@@ -564,10 +596,42 @@ function drawWorld(view,proj,eye,skipScreen){
   }
 }
 
+function panelPose(){
+  var y=S.bodyY+1.48, z=START.z-1.55;
+  if((S.presenting||S.calPreview)&&S.phase!=="task"){y=S.bodyY+1.42;z=START.z-1.35;}
+  return mul(trans(0.0,y,z), mul(rotX(0.06), scale(1.05,0.52,1)));
+}
 function drawInstruction(view,proj){
-  var m=mul(trans(0.0, S.bodyY+1.72, START.z-1.85), mul(rotX(0.04), scale(0.92,0.46,1)));
+  var m=panelPose();
   drawMesh(meshPanel,m,view,proj,texPanel,[1,1,1],true,1);
   S.panelModel=m;
+  if((S.presenting||S.calPreview)&&S.phase!=="task"){
+    drawMesh(meshMark,trans(START.x,S.bodyY,START.z),view,proj,texHazard,[1,1,1],true,0.95);
+  }
+}
+function rayMatrix(o,d,len){
+  var zx=-d[0], zy=-d[1], zz=-d[2];
+  var up=Math.abs(d[1])>0.92?[1,0,0]:[0,1,0];
+  var xx=up[1]*zz-up[2]*zy, xy=up[2]*zx-up[0]*zz, xz=up[0]*zy-up[1]*zx;
+  var xl=Math.hypot(xx,xy,xz)||1;xx/=xl;xy/=xl;xz/=xl;
+  var yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+  var m=ident();
+  m[0]=xx;m[1]=xy;m[2]=xz;
+  m[4]=yx;m[5]=yy;m[6]=yz;
+  m[8]=zx;m[9]=zy;m[10]=zz;
+  m[12]=o[0];m[13]=o[1];m[14]=o[2];
+  return mul(m,scale(1,1,len));
+}
+function drawControllers(view,proj){
+  if(!S.presenting||!S.rays)return;
+  var i,r,col;
+  for(i=0;i<S.rays.length;i++){
+    r=S.rays[i];
+    col=r.hover?[0.95,0.72,0.22]:[0.35,0.85,0.95];
+    drawMesh(meshCtrl,rayMatrix(r.o,r.d,1),view,proj,texMetal,col,true);
+    drawMesh(meshRay,rayMatrix(r.o,r.d,r.len),view,proj,texWhite,col,true,0.95);
+    drawMesh(meshDot,trans(r.tip[0],r.tip[1],r.tip[2]),view,proj,texWhite,col,true);
+  }
 }
 
 function renderCamera(){
@@ -599,6 +663,7 @@ function renderView(view,proj,eye,vp,showPanel){
   gl.clearColor(0.11,0.14,0.18,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   drawWorld(view,proj,eye,false);
   if(showPanel)drawInstruction(view,proj);
+  drawControllers(view,proj);
   drawFlash(S.flash);
 }
 
@@ -620,8 +685,8 @@ function desktopFrame(now){
     }
     S.head.y=S.bodyY+S.eyeH;
     drawRecording(now/1000);
-  if(S.panelDirty||now-S.recBlink>250){paintPanel();S.panelDirty=false;S.recBlink=now;}
-  renderCamera();
+    if(S.panelDirty||now-S.recBlink>250){paintPanel();S.panelDirty=false;S.recBlink=now;}
+    renderCamera();
   var cy=Math.cos(S.yaw), sy=Math.sin(S.yaw), cp=Math.cos(S.pitch), sp=Math.sin(S.pitch);
     var fx=sy*cp, fy=sp, fz=-cy*cp;
     var view=lookAt(S.head.x,S.head.y,S.head.z, S.head.x+fx,S.head.y+fy,S.head.z+fz, 0,1,0);
@@ -648,22 +713,68 @@ function checkXR(){
 }
 
 var prevXR={};
+function pressButton(id){
+  if(id==="cal")calibrateGround();
+  else if(id==="start")startTask();
+  else if(id==="up")nudgeFloor(0.02);
+  else if(id==="down")nudgeFloor(-0.02);
+  else if(id==="plat")togglePlatform();
+  else if(id==="pit")togglePit();
+  else if(id==="reset")resetDemo();
+  else if(id==="recal")beginCalibration();
+}
+function beginCalibration(){
+  S.phase="calibrate";
+  S.floorMatched=false;
+  S.locoX=0;S.locoZ=0;S.vel=0;S.falling=false;S.fallen=false;
+  S.bodyY=0;
+  resetDemo();
+  S.phase="calibrate";
+  S.panelDirty=true;
+}
+function calibrateGround(){
+  if(!S.lastHead)return;
+  var p=S.lastHead, q=S.lastHeadQ;
+  S.origin.x=p.x; S.origin.z=p.z;
+  if(S.refKind==="local-floor") S.floorY=0+S.floorNudge;
+  else S.floorY=p.y-1.62+S.floorNudge;
+  if(q){
+    var f=rotateQuat(q,0,0,-1);
+    S.calYaw=Math.atan2(f[0],-f[2]);
+  }
+  S.locoX=0;S.locoZ=0;
+  S.floorMatched=true;
+  S.eyeAboveFloor=p.y-S.floorY;
+  S.panelDirty=true;
+}
+function nudgeFloor(delta){
+  S.floorNudge+=delta;
+  S.floorY+=delta;
+  if(S.lastHead)S.eyeAboveFloor=S.lastHead.y-S.floorY;
+  S.panelDirty=true;
+}
+function startTask(){
+  if(!S.floorMatched)calibrateGround();
+  S.phase="task";
+  S.bodyY=0;S.vel=0;S.falling=false;
+  S.panelDirty=true;
+}
 function pollXR(session,frame){
-  var i,src,gp,ax,j,key,down,hx,hz;
+  var i,src,gp,ax,j,key,down;
   var yaw=S.calYaw;
   for(i=0;i<session.inputSources.length;i++){
     src=session.inputSources[i];gp=src.gamepad;if(!gp)continue;
     ax=gp.axes||[];
     var sx=ax.length>2?ax[2]:ax[0]||0;
     var sy=ax.length>3?ax[3]:ax[1]||0;
-    if(src.handedness==="left"){
+    if(S.phase==="task"&&src.handedness==="left"){
       if(Math.hypot(sx,sy)>0.18){
         var cy=Math.cos(yaw), sn=Math.sin(yaw);
         var fwd=-sy;
         S.locoX += (sn*fwd + cy*sx)*1.45*(1/72);
         S.locoZ += (-cy*fwd + sn*sx)*1.45*(1/72);
       }
-    }else if(src.handedness==="right"){
+    }else if(S.phase==="task"&&src.handedness==="right"){
       if(!S.snapLock && Math.abs(sx)>0.7){S.calYaw += (sx>0?-1:1)*Math.PI/6;S.snapLock=true;}
       if(Math.abs(sx)<0.3)S.snapLock=false;
     }
@@ -675,9 +786,9 @@ function pollXR(session,frame){
         if(map[j]==="plat")togglePlatform();
         else if(map[j]==="pit")togglePit();
         else if(map[j]==="trigger"){
-          if(S.hoverBtn==="plat")togglePlatform();
-          else if(S.hoverBtn==="pit")togglePit();
-          else if(S.hoverBtn==="reset"||S.fallen)resetDemo();
+          if(S.hoverBtn)pressButton(S.hoverBtn);
+          else if(S.phase!=="task")calibrateGround();
+          else if(S.fallen)resetDemo();
         }
       }
       prevXR[key]=down;
@@ -685,46 +796,59 @@ function pollXR(session,frame){
   }
   if(frame)pickPanel(session,frame);
 }
+function xrPoint(x,y,z){
+  var w=worldFromXR(x,y,z);
+  return [w[0]+S.locoX, (y-S.floorY)+S.bodyY, w[2]+S.locoZ];
+}
 function pickPanel(session,frame){
   S.hoverBtn=null;
-  if(!S.panelModel||!S.xrRef)return;
-  var i,src,pose,o,d,inv,lo,ld,t,hit,lx,ly;
+  S.rays=[];
+  if(!S.xrRef)return;
+  if(!S.panelModel)S.panelModel=panelPose();
+  var i,src,pose,o,d,inv,lo,ld,t,hit,lx,ly,worldO,worldD,tip,len,hover,b;
   for(i=0;i<session.inputSources.length;i++){
     src=session.inputSources[i];
     if(!src.targetRaySpace)continue;
     pose=frame.getPose(src.targetRaySpace,S.xrRef);if(!pose)continue;
     o=pose.transform.position;
     d=rotateQuat(pose.transform.orientation,0,0,-1);
-    var worldO=worldFromXR(o.x,o.y,o.z);
-    worldO[0]+=S.locoX; worldO[2]+=S.locoZ;
-    var worldD=dirFromXR(d);
+    worldO=xrPoint(o.x,o.y,o.z);
+    worldD=dirFromXR(d);
     inv=invert4(S.panelModel);
     lo=xform(inv,worldO[0],worldO[1],worldO[2]);
-    var tip=xform(inv,worldO[0]+worldD[0],worldO[1]+worldD[1],worldO[2]+worldD[2]);
+    tip=xform(inv,worldO[0]+worldD[0],worldO[1]+worldD[1],worldO[2]+worldD[2]);
     ld=[tip[0]-lo[0],tip[1]-lo[1],tip[2]-lo[2]];
-    if(Math.abs(ld[2])<1e-5)continue;
-    t=-lo[2]/ld[2];
-    if(t<0.05||t>6)continue;
-    hit=[lo[0]+ld[0]*t, lo[1]+ld[1]*t];
-    if(Math.abs(hit[0])>0.5||Math.abs(hit[1])>0.5)continue;
-    lx=(hit[0]+0.5); ly=(0.5-hit[1]);
-    if(ly>0.45&&ly<0.61){
-      if(lx<0.34)S.hoverBtn="plat";
-      else if(lx<0.66)S.hoverBtn="pit";
-      else S.hoverBtn="reset";
+    len=2.2; hover=false;
+    if(Math.abs(ld[2])>=1e-5){
+      t=-lo[2]/ld[2];
+      if(t>0.05&&t<6){
+        hit=[lo[0]+ld[0]*t, lo[1]+ld[1]*t];
+        if(Math.abs(hit[0])<=0.5&&Math.abs(hit[1])<=0.5){
+          len=t;
+          lx=(hit[0]+0.5); ly=(0.5-hit[1]);
+          for(b=0;b<S.buttons.length;b++){
+            if(lx>=S.buttons[b].x0&&lx<=S.buttons[b].x1&&ly>=S.buttons[b].y0&&ly<=S.buttons[b].y1){
+              S.hoverBtn=S.buttons[b].id; hover=true; break;
+            }
+          }
+        }
+      }
     }
-    S.panelDirty=true;
-    break;
+    S.rays.push({
+      o:worldO, d:worldD, len:len, hover:hover,
+      tip:[worldO[0]+worldD[0]*len, worldO[1]+worldD[1]*len, worldO[2]+worldD[2]*len]
+    });
   }
+  S.panelDirty=true;
 }
 function rotateQuat(q,x,y,z){
   var ix=q.w*x+q.y*z-q.z*y, iy=q.w*y+q.z*x-q.x*z, iz=q.w*z+q.x*y-q.y*x, iw=-q.x*x-q.y*y-q.z*z;
   return [ix*q.w+iw*-q.x+iy*-q.z-iz*-q.y, iy*q.w+iw*-q.y+iz*-q.x-ix*-q.z, iz*q.w+iw*-q.z+ix*-q.y-iy*-q.x];
 }
 function worldFromXR(x,y,z){
-  var dx=x-S.origin.x, dy=y-S.origin.y, dz=z-S.origin.z;
+  var dx=x-S.origin.x, dz=z-S.origin.z;
   var c=Math.cos(S.calYaw), s=Math.sin(S.calYaw);
-  return [START.x + c*dx + s*dz, dy, START.z + (-s*dx + c*dz)];
+  return [START.x + c*dx + s*dz, y-S.floorY, START.z + (-s*dx + c*dz)];
 }
 function dirFromXR(d){
   var c=Math.cos(S.calYaw), s=Math.sin(S.calYaw);
@@ -733,43 +857,52 @@ function dirFromXR(d){
 
 function onXRSession(session){
   S.xrSession=session;S.started=true;unlockAudio();
+  S.phase="calibrate";S.floorMatched=false;S.floorNudge=0;S.floorY=0;xrPlaced=false;
+  S.locoX=0;S.locoZ=0;S.bodyY=0;S.vel=0;S.falling=false;S.fallen=false;
+  S.panelDirty=true;
   session.addEventListener("end",function(){
-    S.presenting=false;S.xrSession=null;S.xrRef=null;
+    S.presenting=false;S.xrSession=null;S.xrRef=null;S.phase="task";S.rays=[];xrPlaced=false;
     document.body.classList.remove("vr");
     xrStatus("<span class='ok'>VR session ended.</span> You can enter VR again.");
   });
   var setup=function(){
     var layer=new XRWebGLLayer(session,gl,{antialias:true});
     session.updateRenderState({baseLayer:layer,depthNear:0.05,depthFar:80});
-    var start=function(ref){
-      S.xrRef=ref;S.presenting=true;document.body.classList.add("vr");
+    var start=function(ref,kind){
+      S.xrRef=ref;S.refKind=kind;S.presenting=true;document.body.classList.add("vr");
       session.requestAnimationFrame(xrFrame);
     };
-    session.requestReferenceSpace("local-floor").then(start).catch(function(){
-      session.requestReferenceSpace("local").then(start);
-    });
+    session.requestReferenceSpace("local-floor")
+      .then(function(ref){start(ref,"local-floor");})
+      .catch(function(){session.requestReferenceSpace("local").then(function(ref){start(ref,"local");});});
   };
   if(gl.makeXRCompatible)gl.makeXRCompatible().then(setup).catch(setup);else setup();
 }
-var xrCalibrated=false;
+var xrPlaced=false;
 function xrFrame(time,frame){
   var session=frame.session;
   session.requestAnimationFrame(xrFrame);
-  pollXR(session,frame);
   var now=time;
   var dt=Math.min(0.05,(now-S.lastT)/1000);S.lastT=now;
   var pose=frame.getViewerPose(S.xrRef);
   if(!pose)return;
   var p=pose.transform.position;
-  if(!xrCalibrated){
-    S.origin={x:p.x,y:p.y,z:p.z};S.calYaw=0;xrCalibrated=true;
-    S.locoX=0;S.locoZ=0;S.bodyY=0;S.vel=0;S.falling=false;
+  S.lastHead={x:p.x,y:p.y,z:p.z};
+  S.lastHeadQ=pose.transform.orientation;
+  if(!xrPlaced){
+    S.origin.x=p.x; S.origin.z=p.z;
+    S.floorY=(S.refKind==="local-floor")?0:(p.y-1.62);
+    xrPlaced=true;
   }
+  S.eyeAboveFloor=p.y-S.floorY;
   var w=worldFromXR(p.x,p.y,p.z);
   S.head.x=w[0]+S.locoX; S.head.z=w[2]+S.locoZ; S.head.y=w[1];
-  updateMotion(dt);
-  drawRecording(now/1000);
+  if(S.phase==="task")updateMotion(dt);
+  else {S.bodyY=0;S.vel=0;S.falling=false;}
+  S.panelModel=panelPose();
   if(S.panelDirty||now-S.recBlink>250){paintPanel();S.panelDirty=false;S.recBlink=now;}
+  pollXR(session,frame);
+  drawRecording(now/1000);
   renderCamera();
   var layer=session.renderState.baseLayer;
   gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
@@ -777,8 +910,7 @@ function xrFrame(time,frame){
   for(i=0;i<pose.views.length;i++){
     view=pose.views[i];
     vp=layer.getViewport(view);
-    // Map XR view into world: apply calibration yaw, start offset, locomotion, fall.
-    eye=[S.head.x, S.bodyY + (p.y - S.origin.y), S.head.z];
+    eye=[S.head.x, S.bodyY + (p.y - S.floorY), S.head.z];
     var q=view.transform.orientation;
     var fwd=dirFromXR(rotateQuat(q,0,0,-1));
     var up=dirFromXR(rotateQuat(q,0,1,0));
