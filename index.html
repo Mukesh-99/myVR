@@ -316,9 +316,12 @@ function blockKinematics(t,pause,cycles){
 var BLOCKS=["Binocular","LeftCovered","RightCovered","RightCovered","LeftCovered","Binocular"];
 var COND_LABEL={Binocular:"Binocular",LeftCovered:"Left eye covered",RightCovered:"Right eye covered"};
 var EYE_STEPS=[
-  {name:"Both eyes",        cover:null,    hint:"Both eyes should see the room and the letter card."},
-  {name:"Left eye only",    cover:"right", hint:"Close your right eye: you should still see the room. Close your left: only uniform grey."},
-  {name:"Right eye only",   cover:"left",  hint:"Close your left eye: you should still see the room. Close your right: only uniform grey."}
+  {name:"Both eyes open", cover:null,
+   hint:"Keep both eyes open. You should see the room and the letter card."},
+  {name:"Left eye only", cover:"right",
+   hint:"Close your right eye. Left eye should still see the room. Then close the left eye: only grey."},
+  {name:"Right eye only", cover:"left",
+   hint:"Close your left eye. Right eye should still see the room. Then close the right eye: only grey."}
 ];
 var QUESTIONS=[
   {q:"Depth-motion strength", lo:"none", hi:"very strong"},
@@ -531,7 +534,7 @@ var cardCanvas=document.createElement("canvas");cardCanvas.width=cardCanvas.heig
 })();
 var cardTex=makeTexture(cardCanvas);
 /* instruction panel texture (never dichoptic) */
-var panelCanvas=document.createElement("canvas");panelCanvas.width=1024;panelCanvas.height=512;
+var panelCanvas=document.createElement("canvas");panelCanvas.width=2048;panelCanvas.height=1024;
 var panelTex=makeTexture(panelCanvas);
 function wrapText(c,text,x,y,maxW,lh){
   var words=text.split(" "),line="",yy=y,i,test;
@@ -544,37 +547,39 @@ function wrapText(c,text,x,y,maxW,lh){
   return yy+lh;
 }
 function drawPanel(title,lines,footer,rating){
-  var c=panelCanvas.getContext("2d"),W=1024,H=512;
-  c.fillStyle="#131c28";c.fillRect(0,0,W,H);
-  c.strokeStyle="#e8a33d";c.lineWidth=6;c.strokeRect(8,8,W-16,H-16);
+  var c=panelCanvas.getContext("2d"),W=panelCanvas.width,H=panelCanvas.height;
+  c.fillStyle="#101820";c.fillRect(0,0,W,H);
+  c.fillStyle="#e8a33d";c.fillRect(0,0,W,22);
+  c.strokeStyle="#e8a33d";c.lineWidth=12;c.strokeRect(20,20,W-40,H-40);
   c.textAlign="center";c.textBaseline="alphabetic";
-  c.fillStyle="#e8a33d";c.font="700 54px Georgia,serif";
-  c.fillText(title,W/2,84);
-  c.fillStyle="#e8edf4";c.font="400 37px -apple-system,'Segoe UI',sans-serif";
-  var y=148,i;
+  c.fillStyle="#e8a33d";c.font="700 86px Georgia,serif";
+  c.fillText(title,W/2,140);
+  c.fillStyle="#e8edf4";c.font="500 52px -apple-system,'Segoe UI',sans-serif";
+  var y=230,i;
   for(i=0;i<lines.length;i++){
-    if(lines[i]===""){y+=26;continue;}
-    y=wrapText(c,lines[i],W/2,y,W-150,48);
+    if(lines[i]===""){y+=32;continue;}
+    y=wrapText(c,lines[i],W/2,y,W-220,68);
   }
   if(rating){
-    var cy=338,x0=W/2-4*86;
+    var cy=680,x0=W/2-4*130;
     for(i=1;i<=5;i++){
-      var cx=x0+(i-1)*172;
-      c.beginPath();c.arc(cx,cy,52,0,Math.PI*2);
+      var cx=x0+(i-1)*260;
+      c.beginPath();c.arc(cx,cy,78,0,Math.PI*2);
       if(i===rating.val){c.fillStyle="#e8a33d";c.fill();}
-      else{c.strokeStyle="#5b6b80";c.lineWidth=4;c.stroke();}
+      else{c.strokeStyle="#5b6b80";c.lineWidth=7;c.stroke();}
       c.fillStyle=i===rating.val?"#1a1206":"#e8edf4";
-      c.font="700 56px -apple-system,sans-serif";
-      c.fillText(String(i),cx,cy+20);
+      c.font="700 86px -apple-system,sans-serif";
+      c.fillText(String(i),cx,cy+28);
     }
-    c.font="400 32px -apple-system,sans-serif";c.fillStyle="#9fb0c3";
-    c.textAlign="left";c.fillText("1 = "+rating.lo,x0-56,cy+108);
-    c.textAlign="right";c.fillText("5 = "+rating.hi,x0+4*172+56,cy+108);
+    c.font="500 42px -apple-system,sans-serif";c.fillStyle="#c5d0dc";
+    c.textAlign="left";c.fillText("1 = "+rating.lo,x0-70,cy+150);
+    c.textAlign="right";c.fillText("5 = "+rating.hi,x0+4*260+70,cy+150);
     c.textAlign="center";
   }
   if(footer){
-    c.fillStyle="#9fb0c3";c.font="400 33px -apple-system,'Segoe UI',sans-serif";
-    wrapText(c,footer,W/2,H-40,W-130,42);
+    c.fillStyle="#1c2635";c.fillRect(48,H-140,W-96,92);
+    c.fillStyle="#e8a33d";c.font="700 44px -apple-system,'Segoe UI',sans-serif";
+    wrapText(c,footer,W/2,H-82,W-200,52);
   }
   updateTexture(panelTex,panelCanvas);
 }
@@ -640,9 +645,9 @@ function renderEye(eye,view,proj,vp){
   drawQuadTex(cardTex,cardM,viewProj,covered);
   var postM=mMul(worldFromExp,mMul(mTrans(0,-0.16,-d),mScale(0.013,0.25,0.013)));
   drawSolid(unitBoxGeo,postM,viewProj,covered,hex("#33383f"));
-  /* instruction panel: both eyes, always */
+  /* instruction panel: above the letter-card rig, both eyes, always */
   if(S.mode!=="trial"&&S.mode!=="idle"){
-    var panM=mMul(worldFromExp,mMul(mTrans(0,-0.44,-1.15),mMul(mRotX(-0.10),mScale(0.92,0.54,1))));
+    var panM=mMul(worldFromExp,mMul(mTrans(0,0.30,-1.25),mMul(mRotX(0.14),mScale(0.78,0.52,1))));
     drawQuadTex(panelTex,panM,viewProj,false);
   }
 }
@@ -715,40 +720,38 @@ function refreshUI(){
   if(S.mode==="idle"){
     hud.innerHTML="Preview — drag to look around. Pick a preview condition to see the virtual occluder, then start on desktop or enter VR.";
   }else if(S.mode==="calibrate"){
-    drawPanel("Calibration",
-      ["Sit still and look straight ahead,","head level, as on a chinrest.","",
-       "The letter card will move along","this line of sight, 33–67 cm away."],
-      "Trigger / Space — set origin here");
-    hud.innerHTML="<b>Calibration.</b> Look straight ahead, head level, then press Trigger / Space.";
+    drawPanel("Step 1 of 3  ·  Sit still",
+      ["Look straight ahead at the letter card.","Keep your head level and still.","",
+       "The card will move toward you and away,","about 33 to 67 cm in front of you."],
+      "Press Trigger when you are ready");
+    hud.innerHTML="<b>Step 1.</b> Look straight ahead, head still, then press Trigger / Space.";
   }else if(S.mode==="eyecheck"){
     var st=EYE_STEPS[S.eyeStep];
-    drawPanel("Eye check "+(S.eyeStep+1)+" / 3",
+    drawPanel("Step 2 of 3  ·  Eye check "+(S.eyeStep+1)+" of 3",
       [st.name,"",st.hint],
-      "B / Y — cycle step · Trigger — confirm this step");
-    hud.innerHTML="<b>Eye check: "+st.name+".</b> "+st.hint+" (B cycles, Trigger confirms.)";
+      "Trigger = this looks right    ·    B = next check");
+    hud.innerHTML="<b>Eye check: "+st.name+".</b> "+st.hint+" Trigger confirms. B goes to the next check.";
   }else if(S.mode==="instruction"){
     var cond=S.cfg.showLabel?COND_LABEL[BLOCKS[S.block]]:"Next block";
     drawPanel("Block "+(S.block+1)+" of 6",
-      [cond,"","Fixate the central E and follow it","as it moves toward and away from you.",
-       "Keep your head still. Blink normally."],
-      "Trigger / Space — start block ("+blockDuration().toFixed(1)+" s)");
-    hud.innerHTML="<b>Block "+(S.block+1)+" of 6 — "+cond+".</b> Fixate the central E, head still. Trigger / Space to start.";
+      [cond,"","Look at the center letter E.","Follow it as it moves closer and farther.","Keep your head still. Blink normally."],
+      "Press Trigger to start this block");
+    hud.innerHTML="<b>Block "+(S.block+1)+" of 6 — "+cond+".</b> Look at the center E, head still. Trigger / Space to start.";
   }else if(S.mode==="trial"){
-    hud.innerHTML="<b>Block "+(S.block+1)+" running…</b> Fixate the central E.";
+    hud.innerHTML="<b>Block "+(S.block+1)+" running…</b> Look at the center E.";
   }else if(S.mode==="rating"){
     var q=QUESTIONS[S.ratingQ];
-    drawPanel("Rating "+(S.ratingQ+1)+" / 4",
-      ["Block "+(S.block+1)+" — "+q.q],
-      "A / X — up · B / Y — down · Trigger — confirm",
+    drawPanel("Question "+(S.ratingQ+1)+" of 4",
+      ["Block "+(S.block+1),"",q.q,"","Choose a number from 1 to 5."],
+      "A = higher    ·    B = lower    ·    Trigger = save",
       {val:S.ratingVal,lo:q.lo,hi:q.hi});
-    hud.innerHTML="<b>Rating "+(S.ratingQ+1)+"/4: "+q.q+"</b> — currently <b>"+S.ratingVal+"</b> (1 = "+q.lo+", 5 = "+q.hi+"). A up, B down, Trigger confirm.";
+    hud.innerHTML="<b>Question "+(S.ratingQ+1)+" of 4: "+q.q+"</b> — now <b>"+S.ratingVal+"</b> (1 = "+q.lo+", 5 = "+q.hi+"). A up, B down, Trigger save.";
   }else if(S.mode==="finished"){
     drawPanel("Session finished",
-      ["All 6 blocks complete.","",
-       "Exit VR, then download frames.csv","and events.csv from the panel",
-       "before reloading the page."],
-      "Trigger / Space — back to preview");
-    hud.innerHTML="<b>Session finished.</b> Download <b>frames.csv</b> and <b>events.csv</b> from the panel before reloading.";
+      ["All 6 blocks are complete.","",
+       "Take off the headset.","Download frames.csv and events.csv","before you reload this page."],
+      "Press Trigger to return to preview");
+    hud.innerHTML="<b>Session finished.</b> Download <b>frames.csv</b> and <b>events.csv</b> before reloading.";
   }
 }
 function press(action){
@@ -837,8 +840,9 @@ function updateTrial(){
 var reducedMotion=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 function updatePreviewTarget(){
   if(S.mode==="trial")return;
-  if(S.mode==="instruction"||S.mode==="rating"){S.targetDist=FAR;S.targetVel=0;return;}
-  if(S.mode==="finished"){S.targetDist=0.5;S.targetVel=0;return;}
+  if(S.mode==="calibrate"||S.mode==="eyecheck"||S.mode==="instruction"||S.mode==="rating"||S.mode==="finished"){
+    S.targetDist=FAR;S.targetVel=0;return;
+  }
   if(reducedMotion&&S.mode==="idle"){S.targetDist=0.5;S.targetVel=0;return;}
   var pause=readSettings().pause, cd=cycleDur(pause);
   var kin=blockKinematics((performance.now()/1000)%cd,pause,1);
