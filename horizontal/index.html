@@ -1,0 +1,1239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>Chandna Covered-Eye WebXR · Horizontal</title>
+<style>
+  * { box-sizing: border-box; }
+  :root{
+    --bg:#0d1219; --panel:#161e29; --panel2:#1c2635; --line:#2a3648;
+    --ink:#e8edf4; --dim:#9fb0c3; --faint:#6b7d92;
+    --amber:#e8a33d; --amber-ink:#1a1206; --teal:#35c9b8; --red:#e06c5b;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    --serif:"Iowan Old Style",Palatino,Georgia,serif;
+  }
+  html,body{height:100%;}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    display:grid; grid-template-columns:404px 1fr; height:100dvh;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  }
+  /* ---------- settings panel ---------- */
+  #panel{ overflow-y:auto; padding:22px 22px 30px; background:var(--panel); border-right:1px solid var(--line); }
+  #panel h1{ font-family:var(--serif); font-size:25px; line-height:1.15; margin:0 0 4px; font-weight:600; }
+  #panel .sub{ color:var(--dim); font-size:13.5px; margin:0 0 18px; }
+  #panel .sub b{ color:var(--ink); font-weight:600; }
+  h2.sec{ font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--faint);
+          margin:22px 0 10px; font-weight:700; }
+  label.f{ display:block; margin:0 0 12px; font-size:13px; color:var(--dim); }
+  label.f span{ display:block; margin-bottom:5px; }
+  input[type=text],input[type=number],select{
+    width:100%; min-height:40px; padding:8px 10px; border-radius:8px;
+    border:1px solid var(--line); background:var(--panel2); color:var(--ink); font-size:15px;
+  }
+  .row2{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  label.tog{ display:flex; gap:10px; align-items:flex-start; padding:9px 0; cursor:pointer; font-size:14px; }
+  label.tog input{ width:20px; height:20px; margin:1px 0 0; accent-color:var(--amber); flex:none; }
+  label.tog small{ display:block; color:var(--faint); font-size:12.5px; }
+  .seg{ display:flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; }
+  .seg button{ flex:1; min-height:40px; background:var(--panel2); color:var(--dim); border:0;
+               font-size:13.5px; cursor:pointer; padding:6px 2px; }
+  .seg button.on{ background:var(--amber); color:var(--amber-ink); font-weight:700; }
+  .btn{ display:block; width:100%; min-height:48px; border-radius:10px; border:1px solid var(--line);
+        background:var(--panel2); color:var(--ink); font-size:15.5px; font-weight:600; cursor:pointer;
+        padding:10px 14px; margin:0 0 10px; }
+  .btn.primary{ background:var(--amber); border-color:var(--amber); color:var(--amber-ink); }
+  .btn:disabled{ opacity:.38; cursor:not-allowed; }
+  .btn.small{ min-height:40px; font-size:13.5px; font-weight:500; }
+  .dlrow{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .dlrow .btn{ margin-bottom:0; font-family:var(--mono); font-size:13px; }
+  #xrStatus{ font-family:var(--mono); font-size:12.5px; line-height:1.55; color:var(--dim);
+             background:var(--panel2); border:1px solid var(--line); border-radius:9px; padding:10px 12px; margin:0 0 12px; }
+  #xrStatus .ok{ color:var(--teal); } #xrStatus .bad{ color:var(--red); }
+  .warn{ color:var(--amber); font-size:13px; margin:10px 0 0; display:none; }
+  details{ border-top:1px solid var(--line); margin-top:20px; padding-top:6px; }
+  summary{ cursor:pointer; min-height:36px; display:flex; align-items:center; font-weight:600; font-size:14.5px; }
+  details .body{ color:var(--dim); font-size:13.5px; }
+  details code{ font-family:var(--mono); font-size:12.5px; background:var(--panel2);
+                padding:1px 5px; border-radius:4px; color:var(--ink); }
+  details pre{ font-family:var(--mono); font-size:12.5px; background:var(--panel2); border:1px solid var(--line);
+               border-radius:8px; padding:10px 12px; overflow-x:auto; color:var(--ink); }
+  details li{ margin-bottom:6px; }
+  .params{ font-family:var(--mono); font-size:12.5px; color:var(--dim); line-height:1.7; }
+  .params b{ color:var(--ink); font-weight:600; }
+  /* ---------- stage ---------- */
+  #stage{ position:relative; min-width:0; min-height:0; background:#23262b; overflow:hidden; }
+  #gl{ position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:grab; }
+  #gl:active{ cursor:grabbing; }
+  .eyelabel{ position:absolute; top:12px; transform:translateX(-50%); pointer-events:none;
+             font-family:var(--mono); font-size:11px; letter-spacing:.18em; color:#cfd8e3;
+             background:rgba(10,14,20,.55); padding:4px 10px; border-radius:20px; }
+  #labL{ left:25%; } #labR{ left:75%; }
+  #hud{ position:absolute; left:0; right:0; bottom:0; padding:10px 14px calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+        background:linear-gradient(transparent,rgba(8,11,16,.82) 38%); color:#e8edf4; }
+  #hudText{ font-size:14.5px; margin:0 0 8px; text-shadow:0 1px 3px #000; max-width:760px; }
+  #hudText b{ color:var(--amber); }
+  #progWrap{ height:5px; background:rgba(255,255,255,.18); border-radius:3px; margin:0 0 10px; display:none; }
+  #prog{ height:100%; width:0%; background:var(--amber); border-radius:3px; }
+  #hudBtns{ display:flex; gap:10px; flex-wrap:wrap; }
+  #hudBtns button{ min-height:46px; padding:8px 18px; border-radius:10px; cursor:pointer;
+                   border:1px solid rgba(255,255,255,.35); background:rgba(16,22,32,.78); color:#e8edf4;
+                   font-size:14.5px; font-weight:600; }
+  #hudBtns button.main{ background:var(--amber); border-color:var(--amber); color:var(--amber-ink); }
+  #hudBtns button:disabled{ opacity:.35; cursor:not-allowed; }
+  #errBox{ position:absolute; top:12px; left:12px; right:12px; display:none; z-index:5;
+           background:#3a1712; color:#ffd9d2; border:1px solid var(--red); border-radius:10px;
+           padding:10px 14px; font-family:var(--mono); font-size:12.5px; white-space:pre-wrap; }
+  #devControls{ display:none; }
+  #devHud{ display:none; position:absolute; top:42px; right:12px; left:auto; width:min(360px,calc(100% - 24px));
+           z-index:4; pointer-events:none; font-family:var(--mono); font-size:11.5px; line-height:1.4;
+           color:#e8edf4; background:rgba(10,14,20,.78); border:1px solid var(--line);
+           border-radius:10px; padding:8px 10px; }
+  #devHud b{ color:var(--amber); font-weight:700; }
+  #devHud .ok{ color:var(--teal); } #devHud .bad{ color:var(--red); }
+  @media (max-width:860px){
+    body{ grid-template-columns:1fr; grid-template-rows:52dvh 1fr; height:100dvh; }
+    #stage{ order:-1; }
+    #panel{ border-right:0; border-top:1px solid var(--line); padding:18px 18px 34px; }
+    #hudText{ font-size:13.5px; }
+  }
+</style>
+</head>
+<body>
+
+<aside id="panel">
+  <h1>Covered-eye horizontal pursuit</h1>
+  <p class="sub">Browser / WebXR version of the Chandna covered-eye task, with the letter-matrix
+  target moving <b>left to right</b> at a fixed viewing distance. One eye is virtually covered.
+  Runs in Quest Browser; the split-eye preview works on any screen.</p>
+
+  <div id="xrStatus">Checking WebXR support…</div>
+
+  <button class="btn primary" id="btnVR" disabled>Enter VR (Quest Browser)</button>
+  <button class="btn" id="btnDesktop">Start protocol on desktop</button>
+
+  <h2 class="sec">Session settings</h2>
+  <label class="f"><span>Participant ID</span>
+    <input type="text" id="inPid" value="P01" autocomplete="off"></label>
+  <div class="row2">
+    <label class="f"><span>Quest lens spacing</span>
+      <select id="inIpd">
+        <option value="58">58 mm</option>
+        <option value="63" selected>63 mm</option>
+        <option value="68">68 mm</option>
+      </select></label>
+    <label class="f"><span>Cycles per block</span>
+      <input type="number" id="inCycles" value="10" min="1" max="30" step="1"></label>
+  </div>
+  <div class="row2">
+    <label class="f"><span>Viewing distance (cm)</span>
+      <input type="number" id="inDist" value="50" min="25" max="120" step="1"></label>
+    <label class="f"><span>Left-right width (cm)</span>
+      <input type="number" id="inWidth" value="34" min="8" max="80" step="1"></label>
+  </div>
+  <label class="tog"><input type="checkbox" id="in63">
+    <span>Longer endpoint pause<small>Uses the 1.42 s pause from the depth-task 63 s block timing.</small></span></label>
+  <label class="tog"><input type="checkbox" id="inLabel" checked>
+    <span>Show condition label<small>Names Binocular / Left covered / Right covered on the instruction panel.</small></span></label>
+  <label class="tog"><input type="checkbox" id="inSplit" checked>
+    <span>Desktop split-eye view<small>Left/right halves rendered from each eye, so the virtual occluder is visible without a headset.</small></span></label>
+  <label class="tog"><input type="checkbox" id="inDev">
+    <span>Developer mode<small>Experimenter check: freeze the card at left, center, or right and read live position, distance, size, vergence, and timing. Leave off for participants. Quest: open with <code>?dev=1</code>.</small></span></label>
+
+  <div id="devControls">
+    <h2 class="sec">Position check</h2>
+    <div class="seg" id="segDist">
+      <button data-hold="motion" class="on">Motion</button>
+      <button data-hold="left">Left</button>
+      <button data-hold="center">Center</button>
+      <button data-hold="right">Right</button>
+    </div>
+    <p class="params" style="margin-top:10px">Hold a position, then confirm the live readout. In VR, Trigger cycles Motion → Left → Center → Right, and B cycles the preview eye condition.</p>
+  </div>
+
+  <h2 class="sec">Preview eye condition</h2>
+  <div class="seg" id="segPreview">
+    <button data-cond="Binocular" class="on">Both eyes</button>
+    <button data-cond="LeftCovered">Left covered</button>
+    <button data-cond="RightCovered">Right covered</button>
+  </div>
+
+  <h2 class="sec">Data</h2>
+  <div class="dlrow">
+    <button class="btn" id="btnFrames" disabled>frames.csv</button>
+    <button class="btn" id="btnEvents" disabled>events.csv</button>
+  </div>
+  <p class="warn" id="dlWarn">Data lives only in this page's memory — download both CSVs before reloading or closing the tab.</p>
+  <button class="btn small" id="btnReset" style="margin-top:12px">Reset session &amp; clear data</button>
+
+  <h2 class="sec">Stimulus</h2>
+  <p class="params" id="stimParams"></p>
+
+  <details>
+    <summary>Running it on Quest 2</summary>
+    <div class="body">
+      <p>WebXR needs a <b>secure context</b>: HTTPS, or <code>localhost</code>. Two routes:</p>
+      <p><b>1 · Host this one file</b> on any HTTPS static host (GitHub Pages, Netlify, your lab page),
+      then open the URL in Quest Browser and tap <i>Enter VR</i>.</p>
+      <p><b>2 · From your MacBook over USB</b> — save this page as <code>index.html</code>, then:</p>
+      <pre>cd ~/folder-with-index-html
+python3 -m http.server 8000
+adb reverse tcp:8000 tcp:8000</pre>
+      <p>Then open <code>http://localhost:8000</code> in Quest Browser. (<code>adb</code> ships with the
+      Android platform-tools / Meta VR Developer Hub; Developer Mode must be on and USB debugging accepted in-headset.)</p>
+      <p>Seated, stationary boundary, lens spacing set to match the setting above. After exiting VR,
+      download the CSVs from this panel before reloading.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Controls</summary>
+    <div class="body">
+      <ul>
+        <li><b>Trigger</b> (or Space / Confirm button) — calibrate, confirm, start block.</li>
+        <li><b>A / X</b> (or A key / ↑) — rating up.</li>
+        <li><b>B / Y</b> (or B key / ↓) — rating down; cycles the eye-check step; aborts a running block.</li>
+        <li>Desktop preview: drag on the scene to look around.</li>
+      </ul>
+      <p>Flow: calibration → eye check (Both / Left only / Right only — close one eye at a time and
+      confirm the covered side shows only a uniform grey field) → 6 blocks, each followed by 4 ratings (1–5).</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>What VR changes (caveats)</summary>
+    <div class="body">
+      <ul>
+        <li>Quest 2's focal plane is fixed at ~1.3 m, so <b>accommodation is decoupled</b> from the
+        viewing-distance vergence demand. Expect more eyestrain at near distances.</li>
+        <li><b>No eye tracking</b> on Quest 2: the covered eye's rotation is not measured. Logged data
+        are target kinematics, head pose (chinrest substitute) and ratings.</li>
+        <li>The covered eye sees a uniform dark-grey field, not darkness as under the paper's
+        IR-passable occluder.</li>
+        <li>Keep the head still; head pose is logged every frame so contaminated cycles can be
+        excluded (suggested: &gt;1 cm translation or &gt;2° rotation).</li>
+      </ul>
+    </div>
+  </details>
+</aside>
+
+<main id="stage">
+  <canvas id="gl"></canvas>
+  <div id="errBox"></div>
+  <div id="devHud"></div>
+  <div class="eyelabel" id="labL">LEFT EYE</div>
+  <div class="eyelabel" id="labR">RIGHT EYE</div>
+  <div id="hud">
+    <p id="hudText">Preview — drag to look around. Pick a preview condition to see the virtual occluder, then start on desktop or enter VR.</p>
+    <div id="progWrap"><div id="prog"></div></div>
+    <div id="hudBtns">
+      <button id="btnDown" disabled>B · Down / cycle</button>
+      <button id="btnConfirm" class="main" disabled>Trigger · Confirm</button>
+      <button id="btnUp" disabled>A · Up</button>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+window.addEventListener("error", function(e){
+  var b=document.getElementById("errBox");
+  b.style.display="block"; b.textContent="Error: "+(e.message||e.type);
+});
+var $=function(id){return document.getElementById(id);};
+var clamp=function(v,a,b){return Math.max(a,Math.min(b,v));};
+var DEG=180/Math.PI, RAD=Math.PI/180;
+
+/* ================= mat4 (column-major) ================= */
+function mIdent(){return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);}
+function mMul(a,b){ /* a*b */
+  var o=new Float32Array(16);
+  for(var c=0;c<4;c++)for(var r=0;r<4;r++){
+    var s=0; for(var k=0;k<4;k++) s+=a[k*4+r]*b[c*4+k];
+    o[c*4+r]=s;
+  }
+  return o;
+}
+function mTrans(x,y,z){var m=mIdent();m[12]=x;m[13]=y;m[14]=z;return m;}
+function mScale(x,y,z){var m=mIdent();m[0]=x;m[5]=y;m[10]=z;return m;}
+function mRotX(a){var c=Math.cos(a),s=Math.sin(a),m=mIdent();m[5]=c;m[6]=s;m[9]=-s;m[10]=c;return m;}
+function mRotY(a){var c=Math.cos(a),s=Math.sin(a),m=mIdent();m[0]=c;m[2]=-s;m[8]=s;m[10]=c;return m;}
+function mPersp(fovy,aspect,near,far){
+  var f=1/Math.tan(fovy/2),m=new Float32Array(16);
+  m[0]=f/aspect;m[5]=f;m[10]=(far+near)/(near-far);m[11]=-1;m[14]=2*far*near/(near-far);
+  return m;
+}
+function mRigidInv(m){ /* inverse of rotation+translation */
+  var o=mIdent(),i,j;
+  for(i=0;i<3;i++)for(j=0;j<3;j++)o[i*4+j]=m[j*4+i];
+  var tx=m[12],ty=m[13],tz=m[14];
+  o[12]=-(o[0]*tx+o[4]*ty+o[8]*tz);
+  o[13]=-(o[1]*tx+o[5]*ty+o[9]*tz);
+  o[14]=-(o[2]*tx+o[6]*ty+o[10]*tz);
+  return o;
+}
+function xformPoint(m,x,y,z){
+  return [m[0]*x+m[4]*y+m[8]*z+m[12],
+          m[1]*x+m[5]*y+m[9]*z+m[13],
+          m[2]*x+m[6]*y+m[10]*z+m[14]];
+}
+function quatRot(q,x,y,z){
+  var ix=q.w*x+q.y*z-q.z*y, iy=q.w*y+q.z*x-q.x*z, iz=q.w*z+q.x*y-q.y*x, iw=-q.x*x-q.y*y-q.z*z;
+  return [ix*q.w+iw*-q.x+iy*-q.z-iz*-q.y,
+          iy*q.w+iw*-q.y+iz*-q.x-ix*-q.z,
+          iz*q.w+iw*-q.z+ix*-q.y-iy*-q.x];
+}
+function quatMul(a,b){
+  return {x:a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,
+          y:a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,
+          z:a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,
+          w:a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
+}
+function quatConj(q){return {x:-q.x,y:-q.y,z:-q.z,w:q.w};}
+function yawPitchRollFromQuat(q){ /* yaw+ = turned right, pitch+ = up, roll+ = right ear down */
+  var f=quatRot(q,0,0,-1), r=quatRot(q,1,0,0);
+  return {
+    yaw:Math.atan2(f[0],-f[2])*DEG,
+    pitch:Math.atan2(f[1],Math.hypot(f[0],f[2]))*DEG,
+    roll:Math.atan2(-r[1],Math.hypot(r[0],r[2]))*DEG
+  };
+}
+
+/* ================= stimulus kinematics (analytic) ================= */
+var VMAX=0.30, ACC=0.50;
+function profileFor(travel){
+  var tAccFull=VMAX/ACC;
+  var dAccFull=0.5*ACC*tAccFull*tAccFull;
+  if(travel>=2*dAccFull-1e-9){
+    var tCruise=(travel-2*dAccFull)/VMAX;
+    return {travel:travel,tAcc:tAccFull,dAcc:dAccFull,tCruise:tCruise,tOneway:2*tAccFull+tCruise,vmax:VMAX};
+  }
+  var vmax=Math.sqrt(Math.max(travel,1e-6)*ACC);
+  var tAcc=vmax/ACC;
+  return {travel:travel,tAcc:tAcc,dAcc:travel/2,tCruise:0,tOneway:2*tAcc,vmax:vmax};
+}
+function trapS(u,p){ /* distance travelled 0..travel, and speed, u in [0,tOneway] */
+  if(u<=0)return [0,0];
+  if(u>=p.tOneway)return [p.travel,0];
+  if(u<p.tAcc)return [0.5*ACC*u*u, ACC*u];
+  if(u<p.tAcc+p.tCruise)return [p.dAcc+p.vmax*(u-p.tAcc), p.vmax];
+  var w=p.tOneway-u;
+  return [p.travel-0.5*ACC*w*w, ACC*w];
+}
+function cycleDur(pause,width){return 2*pause+2*profileFor(width).tOneway;}
+function endsFor(width){return {left:-width/2, right:width/2};}
+/* position within a block: returns {x, dist, vel(+right), cycle, segment} */
+function blockKinematics(t,pause,cycles,dist,width){
+  var p=profileFor(width), ends=endsFor(width), cd=cycleDur(pause,width), total=cd*cycles;
+  t=clamp(t,0,total-1e-6);
+  var cyc=Math.floor(t/cd), u=t-cyc*cd, s;
+  if(u<pause) return {x:ends.left,dist:dist,vel:0,cycle:cyc+1,segment:"pause_left"};
+  u-=pause;
+  if(u<p.tOneway){s=trapS(u,p);return {x:ends.left+s[0],dist:dist,vel:s[1],cycle:cyc+1,segment:"move_right"};}
+  u-=p.tOneway;
+  if(u<pause) return {x:ends.right,dist:dist,vel:0,cycle:cyc+1,segment:"pause_right"};
+  u-=pause;
+  s=trapS(u,p);
+  return {x:ends.right-s[0],dist:dist,vel:-s[1],cycle:cyc+1,segment:"move_left"};
+}
+
+/* ================= state ================= */
+var BLOCKS=["Binocular","LeftCovered","RightCovered","RightCovered","LeftCovered","Binocular"];
+var COND_LABEL={Binocular:"Binocular",LeftCovered:"Left eye covered",RightCovered:"Right eye covered"};
+var EYE_STEPS=[
+  {name:"Both eyes open", cover:null,
+   hint:"Keep both eyes open. You should see the room and the letter card."},
+  {name:"Left eye only", cover:"right",
+   hint:"Close your right eye. Left eye should still see the room. Then close the left eye: only grey."},
+  {name:"Right eye only", cover:"left",
+   hint:"Close your left eye. Right eye should still see the room. Then close the right eye: only grey."}
+];
+var QUESTIONS=[
+  {q:"Depth-motion strength", lo:"none", hi:"very strong"},
+  {q:"Side-to-side motion strength", lo:"none", hi:"very strong"},
+  {q:"Central E clarity", lo:"very unclear", hi:"very clear"},
+  {q:"Eye strain", lo:"none", hi:"severe"}
+];
+var S={
+  mode:"idle",
+  previewCond:"Binocular",
+  cfg:null,
+  sessionT0:0, running:false,
+  block:0, blockT0:0,
+  eyeStep:0, eyeConfirmed:{},
+  ratingQ:0, ratingVal:3,
+  origin:[0,0,0], calYaw:0, calibrated:false, xrCalibrated:false,
+  lookYaw:0, lookPitch:0,
+  head:{x:0,y:0,z:0,yaw:0,pitch:0,roll:0},
+  targetX:0, targetDist:0.5, targetVel:0,
+  frames:[], events:[],
+  xrSession:null, xrRefSpace:null, presenting:false,
+  lastConfirmAt:0, hudTick:0, devTick:0,
+  devHold:"motion"
+};
+function devEnabled(){return $("inDev").checked;}
+function setDevHold(hold){
+  S.devHold=hold;
+  Array.prototype.forEach.call($("segDist").children,function(x){
+    x.classList.toggle("on",x.dataset.hold===hold);
+  });
+}
+function cycleDevHold(){
+  var order=["motion","left","center","right"];
+  setDevHold(order[(order.indexOf(S.devHold)+1)%order.length]);
+}
+function cyclePreviewCond(){
+  var order=["Binocular","LeftCovered","RightCovered"];
+  S.previewCond=order[(order.indexOf(S.previewCond)+1)%order.length];
+  Array.prototype.forEach.call($("segPreview").children,function(x){
+    x.classList.toggle("on",x.dataset.cond===S.previewCond);
+  });
+}
+function readSettings(){
+  return {
+    pid:($("inPid").value||"P01").trim()||"P01",
+    ipdMm:parseInt($("inIpd").value,10),
+    cycles:clamp(parseInt($("inCycles").value,10)||10,1,30),
+    distM:clamp(parseFloat($("inDist").value)||50,25,120)/100,
+    widthM:clamp(parseFloat($("inWidth").value)||34,8,80)/100,
+    match63:$("in63").checked,
+    showLabel:$("inLabel").checked,
+    pause:$("in63").checked?1.4167:1.0
+  };
+}
+function activeMotion(){
+  if(S.cfg&&S.mode!=="idle")return {dist:S.cfg.distM,width:S.cfg.widthM,pause:S.cfg.pause};
+  var s=readSettings();
+  return {dist:s.distM,width:s.widthM,pause:s.pause};
+}
+function nowS(){return (performance.now()-S.sessionT0)/1000;}
+function currentCondition(){
+  if(S.mode==="instruction"||S.mode==="trial"||S.mode==="rating")return BLOCKS[S.block];
+  if(S.mode==="idle")return S.previewCond;
+  return "Binocular";
+}
+function coveredEye(){
+  if(S.mode==="eyecheck")return EYE_STEPS[S.eyeStep].cover;
+  var c=currentCondition();
+  if(c==="LeftCovered")return "left";
+  if(c==="RightCovered")return "right";
+  return null;
+}
+function targetRange(x,dist,h){
+  h=h||S.head;
+  return Math.hypot(h.x-x,h.y,h.z-dist);
+}
+function updateStimParams(){
+  var s=readSettings(), p=profileFor(s.widthM), ends=endsFor(s.widthM);
+  $("stimParams").innerHTML=
+    "distance <b>"+Math.round(s.distM*100)+" cm</b> · left-right <b>"+Math.round(s.widthM*100)+
+      " cm</b> ("+(ends.left*100).toFixed(0)+" to +"+(ends.right*100).toFixed(0)+" cm)<br>"+
+    "peak <b>"+(p.vmax*100).toFixed(0)+" cm/s</b> · accel <b>50 cm/s²</b> · pause <b>"+
+      s.pause.toFixed(2)+" s</b> each end<br>"+
+    "one-way <b>"+p.tOneway.toFixed(3)+" s</b> · cycle <b>"+cycleDur(s.pause,s.widthM).toFixed(3)+" s</b><br>"+
+    "card <b>65 mm</b>, letters ≈6.9 mm = <b>"+angDeg(0.0069,s.distM).toFixed(2)+"°</b> at "+
+      Math.round(s.distM*100)+" cm · fixate central <b>E</b><br>"+
+    "blocks <b>B · Lc · Rc · Rc · Lc · B</b>";
+}
+
+/* ================= WebGL ================= */
+var canvas=$("gl");
+var gl=canvas.getContext("webgl",{antialias:true,alpha:false})||
+       canvas.getContext("experimental-webgl");
+if(!gl){$("errBox").style.display="block";$("errBox").textContent="WebGL is not available in this browser.";}
+function makeShader(type,src){
+  var sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))
+    throw new Error("Shader: "+gl.getShaderInfoLog(sh));
+  return sh;
+}
+function makeProgram(vs,fs){
+  var p=gl.createProgram();
+  gl.attachShader(p,makeShader(gl.VERTEX_SHADER,vs));
+  gl.attachShader(p,makeShader(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))
+    throw new Error("Program: "+gl.getProgramInfoLog(p));
+  var u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS),i,info;
+  for(i=0;i<n;i++){info=gl.getActiveUniform(p,i);u[info.name]=gl.getUniformLocation(p,info.name);}
+  var a={},na=gl.getProgramParameter(p,gl.ACTIVE_ATTRIBUTES);
+  for(i=0;i<na;i++){info=gl.getActiveAttrib(p,i);a[info.name]=gl.getAttribLocation(p,info.name);}
+  return {p:p,u:u,a:a};
+}
+var solidProg=makeProgram(
+  "attribute vec3 aPos;attribute vec3 aNor;attribute vec3 aCol;"+
+  "uniform mat4 uMVP;uniform mat4 uModel;varying vec3 vCol;varying vec3 vNor;"+
+  "void main(){vCol=aCol;vNor=mat3(uModel)*aNor;gl_Position=uMVP*vec4(aPos,1.0);}",
+  "precision mediump float;uniform float uCovered;uniform vec3 uTint;"+
+  "varying vec3 vCol;varying vec3 vNor;"+
+  "void main(){if(uCovered>0.5)discard;"+
+  "vec3 n=normalize(vNor);float d=max(dot(n,normalize(vec3(0.35,0.8,0.55))),0.0);"+
+  "gl_FragColor=vec4(vCol*uTint*(0.52+0.48*d),1.0);}"
+);
+var texProg=makeProgram(
+  "attribute vec3 aPos;attribute vec2 aUv;uniform mat4 uMVP;varying vec2 vUv;"+
+  "void main(){vUv=aUv;gl_Position=uMVP*vec4(aPos,1.0);}",
+  "precision mediump float;uniform sampler2D uTex;uniform float uCovered;varying vec2 vUv;"+
+  "void main(){if(uCovered>0.5)discard;gl_FragColor=texture2D(uTex,vUv);}"
+);
+function GeoBuilder(){this.pos=[];this.nor=[];this.col=[];this.idx=[];}
+GeoBuilder.prototype.quad=function(p1,p2,p3,p4,color){
+  var ux=p2[0]-p1[0],uy=p2[1]-p1[1],uz=p2[2]-p1[2];
+  var vx=p4[0]-p1[0],vy=p4[1]-p1[1],vz=p4[2]-p1[2];
+  var nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+  var l=Math.hypot(nx,ny,nz)||1;nx/=l;ny/=l;nz/=l;
+  var base=this.pos.length/3,pts=[p1,p2,p3,p4],i;
+  for(i=0;i<4;i++){this.pos.push(pts[i][0],pts[i][1],pts[i][2]);
+    this.nor.push(nx,ny,nz);this.col.push(color[0],color[1],color[2]);}
+  this.idx.push(base,base+1,base+2,base,base+2,base+3);
+};
+GeoBuilder.prototype.box=function(cx,cy,cz,w,h,d,color){
+  var x0=cx-w/2,x1=cx+w/2,y0=cy-h/2,y1=cy+h/2,z0=cz-d/2,z1=cz+d/2;
+  this.quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],color);
+  this.quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],color);
+  this.quad([x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0],color);
+  this.quad([x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],color);
+  this.quad([x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],color);
+  this.quad([x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],color);
+};
+GeoBuilder.prototype.build=function(){
+  function buf(target,data){var b=gl.createBuffer();gl.bindBuffer(target,b);
+    gl.bufferData(target,data,gl.STATIC_DRAW);return b;}
+  return {
+    pos:buf(gl.ARRAY_BUFFER,new Float32Array(this.pos)),
+    nor:buf(gl.ARRAY_BUFFER,new Float32Array(this.nor)),
+    col:buf(gl.ARRAY_BUFFER,new Float32Array(this.col)),
+    idx:buf(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(this.idx)),
+    count:this.idx.length
+  };
+};
+function hex(h){return [parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255];}
+var roomGeo=(function(){
+  var g=new GeoBuilder();
+  var wall=hex("#c9ced4"),wallSide=hex("#b7bec7"),floor=hex("#7d838c"),
+      ceil=hex("#d8dce1"),pillar=hex("#4e7d86"),pillar2=hex("#8a6b4a");
+  g.quad([-3,-1.55,0.6],[3,-1.55,0.6],[3,-1.55,-4.6],[-3,-1.55,-4.6],floor);
+  g.quad([-3,1.55,-4.6],[3,1.55,-4.6],[3,1.55,0.6],[-3,1.55,0.6],ceil);
+  g.quad([-3,-1.55,-4.6],[3,-1.55,-4.6],[3,1.55,-4.6],[-3,1.55,-4.6],wall);
+  g.quad([-3,-1.55,0.6],[-3,-1.55,-4.6],[-3,1.55,-4.6],[-3,1.55,0.6],wallSide);
+  g.quad([3,-1.55,-4.6],[3,-1.55,0.6],[3,1.55,0.6],[3,1.55,-4.6],wallSide);
+  var i;
+  for(i=0;i<6;i++){
+    var z=-0.4-i*0.7;
+    g.box(0,-1.545,z,6,0.012,0.05,hex("#6a7078"));
+  }
+  g.box(-1.15,0,-1.25,0.2,3.1,0.2,pillar);
+  g.box( 1.15,0,-1.25,0.2,3.1,0.2,pillar);
+  g.box(-1.7,0,-3.1,0.24,3.1,0.24,pillar2);
+  g.box( 1.7,0,-3.1,0.24,3.1,0.24,pillar2);
+  g.box(-1.2,0.35,-4.55,0.9,1.2,0.04,hex("#5b7fa6"));
+  g.box( 1.2,0.35,-4.55,0.9,1.2,0.04,hex("#a65b5b"));
+  g.box(0,0.75,-4.55,1.1,0.5,0.04,hex("#d9c27a"));
+  return g.build();
+})();
+var rigGeo=null, rigKey="";
+function refreshRig(){
+  var m=activeMotion();
+  var key=m.dist.toFixed(4)+":"+m.width.toFixed(4);
+  if(rigGeo&&key===rigKey)return;
+  rigKey=key;
+  var g=new GeoBuilder();
+  var metal=hex("#33383f"),tick=hex("#e8edf4");
+  var trackLen=m.width+0.08;
+  g.box(0,-0.30,-m.dist,trackLen,0.035,0.07,metal);
+  g.box(0,-0.36,-m.dist,0.05,0.09,0.05,metal);
+  var n=Math.max(4,Math.round(m.width/0.05));
+  var i,x;
+  for(i=0;i<=n;i++){
+    x=-m.width/2+m.width*i/n;
+    g.box(x,-0.28,-m.dist,0.008,0.006,0.085,tick);
+  }
+  rigGeo=g.build();
+}
+var unitBoxGeo=(function(){var g=new GeoBuilder();g.box(0,0,0,1,1,1,[1,1,1]);return g.build();})();
+var quadGeo=(function(){
+  function buf(d){var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(d),gl.STATIC_DRAW);return b;}
+  return {
+    pos:buf([-0.5,-0.5,0, 0.5,-0.5,0, 0.5,0.5,0, -0.5,0.5,0]),
+    uv:buf([0,0, 1,0, 1,1, 0,1])
+  };
+})();
+function makeTexture(cnv){
+  var t=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cnv);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  return t;
+}
+function updateTexture(t,cnv){
+  gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cnv);
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
+var cardCanvas=document.createElement("canvas");cardCanvas.width=cardCanvas.height=512;
+(function drawCard(){
+  var c=cardCanvas.getContext("2d"),W=512,cell=W/5;
+  c.fillStyle="#f4f1e8";c.fillRect(0,0,W,W);
+  c.strokeStyle="#222";c.lineWidth=5;c.strokeRect(4,4,W-8,W-8);
+  c.fillStyle="#141414";c.textAlign="center";c.textBaseline="middle";
+  var inner=[["M","V","R"],["O","E","Q"],["P","A","W"]];
+  var r,col,x,y;
+  for(r=0;r<5;r++)for(col=0;col<5;col++){
+    x=(col+0.5)*cell;y=(r+0.5)*cell;
+    if(r>=1&&r<=3&&col>=1&&col<=3){
+      var ch=inner[r-1][col-1];
+      c.font=(ch==="E"?"700 ":"400 ")+"70px Georgia,'Times New Roman',serif";
+      c.fillText(ch,x,y+4);
+    }else{
+      c.save();c.translate(x,y);
+      c.rotate(((r*5+col)*47%360)*RAD);
+      c.font="400 70px Georgia,'Times New Roman',serif";
+      c.fillText("B",0,4);c.restore();
+    }
+  }
+})();
+var cardTex=makeTexture(cardCanvas);
+var panelCanvas=document.createElement("canvas");panelCanvas.width=2048;panelCanvas.height=1024;
+var panelTex=makeTexture(panelCanvas);
+function wrapText(c,text,x,y,maxW,lh){
+  var words=text.split(" "),line="",yy=y,i,test;
+  for(i=0;i<words.length;i++){
+    test=line?line+" "+words[i]:words[i];
+    if(c.measureText(test).width>maxW&&line){c.fillText(line,x,yy);line=words[i];yy+=lh;}
+    else line=test;
+  }
+  if(line)c.fillText(line,x,yy);
+  return yy+lh;
+}
+function drawPanel(title,lines,footer,rating){
+  var c=panelCanvas.getContext("2d"),W=panelCanvas.width,H=panelCanvas.height;
+  c.fillStyle="#101820";c.fillRect(0,0,W,H);
+  c.fillStyle="#e8a33d";c.fillRect(0,0,W,22);
+  c.strokeStyle="#e8a33d";c.lineWidth=12;c.strokeRect(20,20,W-40,H-40);
+  c.textAlign="center";c.textBaseline="alphabetic";
+  c.fillStyle="#e8a33d";c.font="700 86px Georgia,serif";
+  c.fillText(title,W/2,140);
+  c.fillStyle="#e8edf4";c.font="500 52px -apple-system,'Segoe UI',sans-serif";
+  var y=230,i;
+  for(i=0;i<lines.length;i++){
+    if(lines[i]===""){y+=32;continue;}
+    y=wrapText(c,lines[i],W/2,y,W-220,68);
+  }
+  if(rating){
+    var cy=680,x0=W/2-4*130;
+    for(i=1;i<=5;i++){
+      var cx=x0+(i-1)*260;
+      c.beginPath();c.arc(cx,cy,78,0,Math.PI*2);
+      if(i===rating.val){c.fillStyle="#e8a33d";c.fill();}
+      else{c.strokeStyle="#5b6b80";c.lineWidth=7;c.stroke();}
+      c.fillStyle=i===rating.val?"#1a1206":"#e8edf4";
+      c.font="700 86px -apple-system,sans-serif";
+      c.fillText(String(i),cx,cy+28);
+    }
+    c.font="500 42px -apple-system,sans-serif";c.fillStyle="#c5d0dc";
+    c.textAlign="left";c.fillText("1 = "+rating.lo,x0-70,cy+150);
+    c.textAlign="right";c.fillText("5 = "+rating.hi,x0+4*260+70,cy+150);
+    c.textAlign="center";
+  }
+  if(footer){
+    c.fillStyle="#1c2635";c.fillRect(48,H-140,W-96,92);
+    c.fillStyle="#e8a33d";c.font="700 44px -apple-system,'Segoe UI',sans-serif";
+    wrapText(c,footer,W/2,H-82,W-200,52);
+  }
+  updateTexture(panelTex,panelCanvas);
+}
+function angDeg(sizeM,distM){return 2*Math.atan((sizeM/2)/distM)*DEG;}
+function holdX(hold,width){
+  if(hold==="left")return -width/2;
+  if(hold==="right")return width/2;
+  return 0;
+}
+function drawDevPanel(){
+  var c=panelCanvas.getContext("2d"),W=panelCanvas.width,H=panelCanvas.height;
+  var m=activeMotion(), ipd=readSettings().ipdMm/1000, x=S.targetX, d=S.targetDist, h=S.head;
+  var hold=S.devHold==="motion"?null:S.devHold;
+  var expect=hold===null?null:holdX(hold,m.width);
+  var posOk=hold===null?true:Math.abs(x-expect)<0.002;
+  var range=targetRange(x,d,h);
+  c.fillStyle="#101820";c.fillRect(0,0,W,H);
+  c.fillStyle="#e8a33d";c.fillRect(0,0,W,22);
+  c.strokeStyle="#e8a33d";c.lineWidth=12;c.strokeRect(20,20,W-40,H-40);
+  c.textAlign="left";c.textBaseline="alphabetic";
+  c.fillStyle="#e8a33d";c.font="700 64px Georgia,serif";
+  c.fillText("Developer check",80,110);
+  c.fillStyle="#e8edf4";c.font="500 40px ui-monospace,Menlo,monospace";
+  var p=profileFor(m.width);
+  var lines=[
+    "Hold: "+(hold===null?"live motion":hold)+"    x "+(x*100).toFixed(1)+" cm    "+(posOk?"OK":"off target"),
+    "Viewing distance: "+(d*100).toFixed(1)+" cm     width: "+(m.width*100).toFixed(1)+" cm",
+    "Head to target: "+(range*100).toFixed(1)+" cm     speed: "+(S.targetVel*100).toFixed(1)+" cm/s",
+    "Eccentricity: "+(Math.atan2(x,d)*DEG).toFixed(2)+" deg     vergence/eye: "+(Math.atan((ipd/2)/range)*DEG).toFixed(2)+" deg",
+    "Accommodation: "+(1/range).toFixed(2)+" D     card 65 mm = "+angDeg(0.065,d).toFixed(2)+" deg",
+    "Letter ~6.9 mm = "+angDeg(0.0069,d).toFixed(2)+" deg     lens spacing "+readSettings().ipdMm+" mm",
+    "One-way "+p.tOneway.toFixed(3)+" s     cycle "+cycleDur(m.pause,m.width).toFixed(3)+" s     pause "+m.pause.toFixed(2)+" s",
+    "Head xyz cm: "+(h.x*100).toFixed(1)+", "+(h.y*100).toFixed(1)+", "+(h.z*100).toFixed(1)+
+      "     yaw/pitch/roll: "+h.yaw.toFixed(1)+" / "+h.pitch.toFixed(1)+" / "+h.roll.toFixed(1),
+    "Preview: "+COND_LABEL[S.previewCond]+"     covered eye: "+(coveredEye()||"none"),
+    "Trigger cycles left / center / right     B cycles eye condition"
+  ];
+  var y=170,i;
+  for(i=0;i<lines.length;i++){c.fillText(lines[i],80,y);y+=74;}
+  updateTexture(panelTex,panelCanvas);
+}
+function updateDevHud(){
+  var hud=$("devHud");
+  if(!devEnabled()){hud.style.display="none";return;}
+  hud.style.display="block";
+  var m=activeMotion(), ipd=readSettings().ipdMm/1000, x=S.targetX, d=S.targetDist, h=S.head;
+  var hold=S.devHold==="motion"?null:S.devHold;
+  var expect=hold===null?null:holdX(hold,m.width);
+  var posOk=hold===null||Math.abs(x-expect)<0.002;
+  var range=targetRange(x,d,h);
+  var p=profileFor(m.width);
+  hud.innerHTML=
+    "<b>Developer mode</b> — experimenter check, not a participant session<br>"+
+    "Hold: <b>"+(hold===null?"motion":hold)+"</b> · x <b>"+(x*100).toFixed(1)+" cm</b> "+
+      (hold===null?"":(posOk?"<span class='ok'>OK</span>":"<span class='bad'>off target</span>"))+"<br>"+
+    "Viewing distance: <b>"+(d*100).toFixed(1)+" cm</b> · width <b>"+(m.width*100).toFixed(1)+" cm</b><br>"+
+    "Head-to-target: <b>"+(range*100).toFixed(1)+" cm</b> · speed <b>"+(S.targetVel*100).toFixed(1)+" cm/s</b><br>"+
+    "Eccentricity: <b>"+(Math.atan2(x,d)*DEG).toFixed(2)+"°</b> · vergence/eye <b>"+(Math.atan((ipd/2)/range)*DEG).toFixed(2)+"°</b><br>"+
+    "Accommodation <b>"+(1/range).toFixed(2)+" D</b> · card 65 mm = <b>"+angDeg(0.065,d).toFixed(2)+"°</b><br>"+
+    "Letter ≈6.9 mm = <b>"+angDeg(0.0069,d).toFixed(2)+"°</b> at this distance<br>"+
+    "Timing: one-way <b>"+p.tOneway.toFixed(3)+" s</b> · cycle <b>"+cycleDur(m.pause,m.width).toFixed(3)+
+      " s</b> · pause <b>"+m.pause.toFixed(2)+" s</b><br>"+
+    "Lens spacing <b>"+readSettings().ipdMm+" mm</b> · preview <b>"+COND_LABEL[S.previewCond]+"</b>"+
+      " · covered <b>"+(coveredEye()||"none")+"</b><br>"+
+    "Head cm xyz <b>"+(h.x*100).toFixed(1)+", "+(h.y*100).toFixed(1)+", "+(h.z*100).toFixed(1)+
+      "</b> · yaw/pitch/roll <b>"+h.yaw.toFixed(1)+" / "+h.pitch.toFixed(1)+" / "+h.roll.toFixed(1)+"</b>";
+}
+function bindSolid(geo){
+  gl.bindBuffer(gl.ARRAY_BUFFER,geo.pos);
+  gl.enableVertexAttribArray(solidProg.a.aPos);
+  gl.vertexAttribPointer(solidProg.a.aPos,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,geo.nor);
+  gl.enableVertexAttribArray(solidProg.a.aNor);
+  gl.vertexAttribPointer(solidProg.a.aNor,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,geo.col);
+  gl.enableVertexAttribArray(solidProg.a.aCol);
+  gl.vertexAttribPointer(solidProg.a.aCol,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,geo.idx);
+}
+function drawSolid(geo,model,viewProj,covered,tint){
+  gl.useProgram(solidProg.p);
+  bindSolid(geo);
+  gl.uniformMatrix4fv(solidProg.u.uModel,false,model);
+  gl.uniformMatrix4fv(solidProg.u.uMVP,false,mMul(viewProj,model));
+  gl.uniform1f(solidProg.u.uCovered,covered?1:0);
+  gl.uniform3fv(solidProg.u.uTint,tint||[1,1,1]);
+  gl.drawElements(gl.TRIANGLES,geo.count,gl.UNSIGNED_SHORT,0);
+}
+function drawQuadTex(tex,model,viewProj,covered){
+  gl.useProgram(texProg.p);
+  gl.bindBuffer(gl.ARRAY_BUFFER,quadGeo.pos);
+  gl.enableVertexAttribArray(texProg.a.aPos);
+  gl.vertexAttribPointer(texProg.a.aPos,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,quadGeo.uv);
+  gl.enableVertexAttribArray(texProg.a.aUv);
+  gl.vertexAttribPointer(texProg.a.aUv,2,gl.FLOAT,false,0,0);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.uniform1i(texProg.u.uTex,0);
+  gl.uniformMatrix4fv(texProg.u.uMVP,false,mMul(viewProj,model));
+  gl.uniform1f(texProg.u.uCovered,covered?1:0);
+  gl.drawArrays(gl.TRIANGLE_FAN,0,4);
+}
+var worldFromExp=mIdent();
+function refreshWorldFromExp(){
+  worldFromExp=mMul(mTrans(S.origin[0],S.origin[1],S.origin[2]),mRotY(-S.calYaw));
+}
+function renderEye(eye,view,proj,vp){
+  gl.viewport(vp.x,vp.y,vp.w,vp.h);
+  gl.scissor(vp.x,vp.y,vp.w,vp.h);
+  gl.enable(gl.SCISSOR_TEST);
+  gl.clearColor(0.145,0.15,0.16,1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.SCISSOR_TEST);
+  gl.enable(gl.DEPTH_TEST);
+  var viewProj=mMul(proj,view);
+  var covered=(coveredEye()!==null&&coveredEye()===eye);
+  refreshRig();
+  drawSolid(roomGeo,worldFromExp,viewProj,covered);
+  drawSolid(rigGeo,worldFromExp,viewProj,covered);
+  var x=S.targetX, d=S.targetDist;
+  var cardM=mMul(worldFromExp,mMul(mTrans(x,0,-d),mScale(0.065,0.065,1)));
+  var backM=mMul(worldFromExp,mMul(mTrans(x,0,-d-0.003),mScale(0.072,0.072,0.005)));
+  drawSolid(unitBoxGeo,backM,viewProj,covered,hex("#e9e4d6"));
+  drawQuadTex(cardTex,cardM,viewProj,covered);
+  var postM=mMul(worldFromExp,mMul(mTrans(x,-0.16,-d),mScale(0.013,0.25,0.013)));
+  drawSolid(unitBoxGeo,postM,viewProj,covered,hex("#33383f"));
+  if(S.mode!=="trial"&&S.mode!=="idle"){
+    var panM=mMul(worldFromExp,mMul(mTrans(0,0.30,-1.25),mMul(mRotX(0.14),mScale(0.78,0.52,1))));
+    drawQuadTex(panelTex,panM,viewProj,false);
+  }else if(devEnabled()&&S.mode==="idle"){
+    var devM=mMul(worldFromExp,mMul(mTrans(0.42,0.18,-0.95),mMul(mRotY(-0.28),mMul(mRotX(0.08),mScale(0.70,0.42,1)))));
+    drawQuadTex(panelTex,devM,viewProj,false);
+  }
+}
+
+/* ================= logging ================= */
+var FRAMES_HEADER="time_s,block,condition,cycle,segment,target_x_m,target_distance_m,target_velocity_mps,"+
+  "target_range_m,eccentricity_deg,vergence_demand_deg_per_eye,accommodation_demand_dpt,"+
+  "head_x_m,head_y_m,head_z_m,head_yaw_deg,head_pitch_deg,head_roll_deg,head_to_target_m";
+function csvEsc(s){s=String(s);return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
+function logEvent(name,detail){
+  S.events.push([nowS().toFixed(3),name,csvEsc(detail||"")].join(","));
+  updateDownloadButtons();
+}
+function logFrame(kin){
+  var ipd=S.cfg.ipdMm/1000, h=S.head;
+  var range=targetRange(kin.x,kin.dist,h);
+  var verg=Math.atan((ipd/2)/range)*DEG;
+  S.frames.push([
+    nowS().toFixed(3),S.block+1,BLOCKS[S.block],kin.cycle,kin.segment,
+    kin.x.toFixed(4),kin.dist.toFixed(4),kin.vel.toFixed(4),range.toFixed(4),
+    (Math.atan2(kin.x-h.x,kin.dist)*DEG).toFixed(3),verg.toFixed(3),(1/range).toFixed(3),
+    h.x.toFixed(4),h.y.toFixed(4),h.z.toFixed(4),
+    h.yaw.toFixed(2),h.pitch.toFixed(2),h.roll.toFixed(2),range.toFixed(4)
+  ].join(","));
+  if(S.frames.length===1)updateDownloadButtons();
+}
+function updateDownloadButtons(){
+  $("btnFrames").disabled=S.frames.length===0;
+  $("btnEvents").disabled=S.events.length===0;
+  $("dlWarn").style.display=(S.frames.length||S.events.length)?"block":"none";
+}
+function download(name,text){
+  var blob=new Blob([text],{type:"text/csv"});
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.appendChild(a);a.click();
+  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);
+}
+$("btnFrames").addEventListener("click",function(){
+  download((S.cfg?S.cfg.pid:"P01")+"_horizontal_frames.csv",FRAMES_HEADER+"\n"+S.frames.join("\n")+"\n");
+});
+$("btnEvents").addEventListener("click",function(){
+  download((S.cfg?S.cfg.pid:"P01")+"_horizontal_events.csv","time_s,event,detail\n"+S.events.join("\n")+"\n");
+});
+window.addEventListener("beforeunload",function(e){
+  if(S.frames.length||S.events.length){e.preventDefault();e.returnValue="";}
+});
+
+/* ================= protocol flow ================= */
+function blockDuration(){return cycleDur(S.cfg.pause,S.cfg.widthM)*S.cfg.cycles;}
+function startSession(source){
+  S.cfg=readSettings();
+  $("inDist").value=Math.round(S.cfg.distM*100);
+  $("inWidth").value=Math.round(S.cfg.widthM*100);
+  S.sessionT0=performance.now();
+  S.running=true;S.block=0;S.eyeStep=0;S.eyeConfirmed={};
+  S.calibrated=false;S.xrCalibrated=false;
+  S.origin=[0,0,0];S.calYaw=S.lookYaw;refreshWorldFromExp();
+  S.mode="calibrate";
+  logEvent("session_start",
+    "source="+source+"; participant="+S.cfg.pid+"; lens_spacing_mm="+S.cfg.ipdMm+
+    "; cycles_per_block="+S.cfg.cycles+"; pause_s="+S.cfg.pause+
+    "; viewing_distance_m="+S.cfg.distM.toFixed(3)+"; width_m="+S.cfg.widthM.toFixed(3)+
+    "; match63="+S.cfg.match63+"; blocks="+BLOCKS.join("/"));
+  refreshUI();
+}
+function refreshUI(){
+  var hud=$("hudText"),prog=$("progWrap");
+  var m=activeMotion();
+  prog.style.display=S.mode==="trial"?"block":"none";
+  var active=S.mode!=="idle";
+  $("btnConfirm").disabled=!active;
+  $("btnUp").disabled=!active;
+  $("btnDown").disabled=!active;
+  $("btnConfirm").textContent="Trigger · Confirm";
+  $("btnUp").textContent="A · Up";
+  $("btnDown").textContent="B · Down / cycle";
+  if(S.mode==="idle"){
+    hud.innerHTML=devEnabled()
+      ?"Developer mode — hold left / center / right and check the readout. Leave this off before a participant session."
+      :"Preview — drag to look around. Pick a preview condition to see the virtual occluder, then start on desktop or enter VR.";
+    if(devEnabled()){
+      $("btnConfirm").disabled=false;
+      $("btnUp").disabled=false;
+      $("btnDown").disabled=false;
+      $("btnConfirm").textContent="Trigger · Next position";
+      $("btnUp").textContent="A · Motion / hold";
+      $("btnDown").textContent="B · Eye condition";
+    }
+  }else if(S.mode==="calibrate"){
+    drawPanel("Step 1 of 3  ·  Sit still",
+      ["Look straight ahead at the letter card.","Keep your head level and still.","",
+       "The card will move left and right,","about "+Math.round(m.width*100)+" cm across at "+
+         Math.round(m.dist*100)+" cm in front of you."],
+      "Press Trigger when you are ready");
+    hud.innerHTML="<b>Step 1.</b> Look straight ahead, head still, then press Trigger / Space.";
+  }else if(S.mode==="eyecheck"){
+    var st=EYE_STEPS[S.eyeStep];
+    drawPanel("Step 2 of 3  ·  Eye check "+(S.eyeStep+1)+" of 3",
+      [st.name,"",st.hint],
+      "Trigger = this looks right    ·    B = next check");
+    hud.innerHTML="<b>Eye check: "+st.name+".</b> "+st.hint+" Trigger confirms. B goes to the next check.";
+  }else if(S.mode==="instruction"){
+    var cond=S.cfg.showLabel?COND_LABEL[BLOCKS[S.block]]:"Next block";
+    drawPanel("Block "+(S.block+1)+" of 6",
+      [cond,"","Look at the center letter E.","Follow it as it moves left and right.","Keep your head still. Blink normally."],
+      "Press Trigger to start this block");
+    hud.innerHTML="<b>Block "+(S.block+1)+" of 6 — "+cond+".</b> Look at the center E, head still. Trigger / Space to start.";
+  }else if(S.mode==="trial"){
+    hud.innerHTML="<b>Block "+(S.block+1)+" running…</b> Look at the center E.";
+  }else if(S.mode==="rating"){
+    var q=QUESTIONS[S.ratingQ];
+    drawPanel("Question "+(S.ratingQ+1)+" of 4",
+      ["Block "+(S.block+1),"",q.q,"","Choose a number from 1 to 5."],
+      "A = higher    ·    B = lower    ·    Trigger = save",
+      {val:S.ratingVal,lo:q.lo,hi:q.hi});
+    hud.innerHTML="<b>Question "+(S.ratingQ+1)+" of 4: "+q.q+"</b> — now <b>"+S.ratingVal+"</b> (1 = "+q.lo+", 5 = "+q.hi+"). A up, B down, Trigger save.";
+  }else if(S.mode==="finished"){
+    drawPanel("Session finished",
+      ["All 6 blocks are complete.","",
+       "Take off the headset.","Download frames.csv and events.csv","before you reload this page."],
+      "Press Trigger to return to preview");
+    hud.innerHTML="<b>Session finished.</b> Download <b>frames.csv</b> and <b>events.csv</b> before reloading.";
+  }
+}
+function press(action){
+  var t=performance.now();
+  if(action==="confirm"){
+    if(t-S.lastConfirmAt<200)return;
+    S.lastConfirmAt=t;
+  }
+  if(devEnabled()&&S.mode==="idle"){
+    if(action==="confirm")cycleDevHold();
+    else if(action==="up")setDevHold(S.devHold==="motion"?"center":"motion");
+    else if(action==="down")cyclePreviewCond();
+    refreshUI();
+    return;
+  }
+  if(S.mode==="calibrate"&&action==="confirm"){
+    if(S.presenting&&S.lastXRHead){
+      S.origin=S.lastXRHead.pos.slice();
+      S.calYaw=S.lastXRHead.yawRad;
+      S.xrCalibrated=true;
+    }else{
+      S.origin=[0,0,0];S.calYaw=S.lookYaw;
+    }
+    S.calibrated=true;refreshWorldFromExp();
+    logEvent("calibrate_origin","origin="+S.origin.map(function(v){return v.toFixed(3);}).join("/")+
+      "; yaw_deg="+(S.calYaw*DEG).toFixed(1));
+    S.mode="eyecheck";S.eyeStep=0;S.eyeConfirmed={};
+    refreshUI();
+  }
+  else if(S.mode==="eyecheck"){
+    if(action==="down"){S.eyeStep=(S.eyeStep+1)%3;refreshUI();}
+    else if(action==="confirm"){
+      S.eyeConfirmed[S.eyeStep]=true;
+      logEvent("eye_check","step="+EYE_STEPS[S.eyeStep].name+"; confirmed=true");
+      if(Object.keys(S.eyeConfirmed).length>=3){
+        S.mode="instruction";S.block=0;
+      }else{
+        do{S.eyeStep=(S.eyeStep+1)%3;}while(S.eyeConfirmed[S.eyeStep]);
+      }
+      refreshUI();
+    }
+  }
+  else if(S.mode==="instruction"&&action==="confirm"){
+    S.mode="trial";S.blockT0=performance.now();
+    logEvent("block_start","block="+(S.block+1)+"; condition="+BLOCKS[S.block]);
+    refreshUI();
+  }
+  else if(S.mode==="trial"&&action==="down"){
+    logEvent("block_abort","block="+(S.block+1)+"; condition="+BLOCKS[S.block]);
+    S.mode="instruction";refreshUI();
+  }
+  else if(S.mode==="rating"){
+    if(action==="up"){S.ratingVal=clamp(S.ratingVal+1,1,5);refreshUI();}
+    else if(action==="down"){S.ratingVal=clamp(S.ratingVal-1,1,5);refreshUI();}
+    else if(action==="confirm"){
+      logEvent("rating","block="+(S.block+1)+"; condition="+BLOCKS[S.block]+
+        "; question="+(S.ratingQ+1)+" "+QUESTIONS[S.ratingQ].q+"; value="+S.ratingVal);
+      S.ratingQ++;S.ratingVal=3;
+      if(S.ratingQ>=QUESTIONS.length){
+        S.block++;
+        if(S.block>=BLOCKS.length){
+          S.mode="finished";S.running=false;
+          logEvent("session_end","blocks_completed="+BLOCKS.length+"; frames="+S.frames.length);
+        }else S.mode="instruction";
+      }
+      refreshUI();
+    }
+  }
+  else if(S.mode==="finished"&&action==="confirm"){
+    S.mode="idle";refreshUI();
+  }
+}
+function updateTrial(){
+  if(S.mode!=="trial")return null;
+  var t=(performance.now()-S.blockT0)/1000;
+  if(t>=blockDuration()){
+    logEvent("block_end","block="+(S.block+1)+"; condition="+BLOCKS[S.block]);
+    S.mode="rating";S.ratingQ=0;S.ratingVal=3;
+    refreshUI();
+    return null;
+  }
+  var kin=blockKinematics(t,S.cfg.pause,S.cfg.cycles,S.cfg.distM,S.cfg.widthM);
+  S.targetX=kin.x;S.targetDist=kin.dist;S.targetVel=kin.vel;
+  var now=performance.now();
+  if(now-S.hudTick>150){
+    S.hudTick=now;
+    $("prog").style.width=(100*t/blockDuration()).toFixed(1)+"%";
+    $("hudText").innerHTML="<b>Block "+(S.block+1)+" of 6</b> · cycle "+kin.cycle+"/"+S.cfg.cycles+
+      " · "+kin.segment.replace("_"," ")+" · x "+Math.round(kin.x*100)+" cm — fixate the central E. (B aborts.)";
+  }
+  return kin;
+}
+var reducedMotion=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function updatePreviewTarget(){
+  if(S.mode==="trial")return;
+  var m=activeMotion();
+  if(S.mode==="calibrate"||S.mode==="eyecheck"||S.mode==="instruction"||S.mode==="rating"||S.mode==="finished"){
+    S.targetX=0;S.targetDist=m.dist;S.targetVel=0;return;
+  }
+  if(devEnabled()&&S.mode==="idle"&&S.devHold!=="motion"){
+    S.targetX=holdX(S.devHold,m.width);S.targetDist=m.dist;S.targetVel=0;return;
+  }
+  if(reducedMotion&&S.mode==="idle"&&!devEnabled()){S.targetX=0;S.targetDist=m.dist;S.targetVel=0;return;}
+  var cd=cycleDur(m.pause,m.width);
+  var kin=blockKinematics((performance.now()/1000)%cd,m.pause,1,m.dist,m.width);
+  S.targetX=kin.x;S.targetDist=kin.dist;S.targetVel=kin.vel;
+}
+
+/* ================= input: keyboard + on-screen ================= */
+window.addEventListener("keydown",function(e){
+  var tag=(e.target&&e.target.tagName)||"";
+  if(tag==="INPUT"||tag==="SELECT"||tag==="TEXTAREA")return;
+  if(e.repeat)return;
+  if(e.code==="Space"){e.preventDefault();press("confirm");}
+  else if(e.code==="KeyA"||e.code==="ArrowUp")press("up");
+  else if(e.code==="KeyB"||e.code==="ArrowDown")press("down");
+});
+[["btnConfirm","confirm"],["btnUp","up"],["btnDown","down"]].forEach(function(pair){
+  $(pair[0]).addEventListener("click",function(){press(pair[1]);this.blur();});
+});
+$("btnDesktop").addEventListener("click",function(){startSession("desktop");this.blur();});
+$("btnReset").addEventListener("click",function(){
+  S.mode="idle";S.frames=[];S.events=[];S.running=false;S.cfg=null;
+  S.calibrated=false;S.xrCalibrated=false;S.origin=[0,0,0];S.calYaw=0;
+  refreshWorldFromExp();updateDownloadButtons();updateStimParams();refreshUI();this.blur();
+});
+$("segPreview").addEventListener("click",function(e){
+  var b=e.target.closest("button");if(!b)return;
+  S.previewCond=b.dataset.cond;
+  Array.prototype.forEach.call(this.children,function(x){x.classList.toggle("on",x===b);});
+});
+$("segDist").addEventListener("click",function(e){
+  var b=e.target.closest("button");if(!b)return;
+  setDevHold(b.dataset.hold);
+});
+function applyMotionInputs(){
+  if(S.mode!=="idle")return;
+  updateStimParams();
+  updateDevHud();
+}
+$("inDist").addEventListener("input",applyMotionInputs);
+$("inWidth").addEventListener("input",applyMotionInputs);
+$("in63").addEventListener("change",applyMotionInputs);
+function applyDevMode(){
+  var on=devEnabled();
+  $("devControls").style.display=on?"block":"none";
+  $("devHud").style.display=on?"block":"none";
+  if(!on)setDevHold("motion");
+  refreshUI();
+  updateDevHud();
+}
+$("inDev").addEventListener("change",applyDevMode);
+if(/[?&]dev=1(?:&|$)/.test(location.search)){$("inDev").checked=true;}
+function updateEyeLabels(){
+  var show=$("inSplit").checked&&!S.presenting;
+  $("labL").style.display=show?"block":"none";
+  $("labR").style.display=show?"block":"none";
+}
+$("inSplit").addEventListener("change",updateEyeLabels);
+(function(){
+  var drag=null;
+  canvas.addEventListener("pointerdown",function(e){
+    drag={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove",function(e){
+    if(!drag)return;
+    S.lookYaw+=(e.clientX-drag.x)*0.0035;
+    S.lookPitch=clamp(S.lookPitch-(e.clientY-drag.y)*0.0035,-1.1,1.1);
+    drag={x:e.clientX,y:e.clientY};
+  });
+  ["pointerup","pointercancel"].forEach(function(ev){
+    canvas.addEventListener(ev,function(){drag=null;});
+  });
+})();
+
+function resizeCanvas(){
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  var w=Math.round(canvas.clientWidth*dpr),h=Math.round(canvas.clientHeight*dpr);
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+}
+function desktopHead(){
+  S.head={x:0,y:0,z:0,
+    yaw:(S.lookYaw-S.calYaw)*DEG,pitch:S.lookPitch*DEG,roll:0};
+}
+function renderDesktop(){
+  resizeCanvas();
+  desktopHead();
+  var kin=updateTrial();
+  if(kin)logFrame(kin);
+  updatePreviewTarget();
+  if(devEnabled()){
+    var now=performance.now();
+    if(now-S.devTick>80){S.devTick=now;updateDevHud();if(S.mode==="idle")drawDevPanel();}
+  }
+  var W=canvas.width,H=canvas.height;
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  var R=mMul(mRotY(-S.lookYaw),mRotX(S.lookPitch));
+  var ipd=readSettings().ipdMm/1000;
+  if($("inSplit").checked){
+    [["left",-ipd/2,0],["right",ipd/2,Math.floor(W/2)]].forEach(function(cfgEye){
+      var eyePos=xformPoint(R,cfgEye[1],0,0);
+      var view=mRigidInv(mMul(mTrans(eyePos[0],eyePos[1],eyePos[2]),R));
+      var proj=mPersp(1.05,(W/2)/H,0.05,20);
+      renderEye(cfgEye[0],view,proj,{x:cfgEye[2],y:0,w:Math.ceil(W/2),h:H});
+    });
+  }else{
+    var viewC=mRigidInv(R);
+    renderEye("center",viewC,mPersp(1.05,W/H,0.05,20),{x:0,y:0,w:W,h:H});
+  }
+}
+function desktopLoop(){
+  requestAnimationFrame(desktopLoop);
+  if(!S.presenting)renderDesktop();
+}
+
+function xrStatus(html){$("xrStatus").innerHTML=html;}
+function checkXR(){
+  if(!window.isSecureContext){
+    xrStatus("<span class='bad'>Not a secure context.</span> WebXR needs HTTPS or localhost — see “Running it on Quest 2” below. Desktop preview still works.");
+    return;
+  }
+  if(!navigator.xr){
+    xrStatus("<span class='bad'>No WebXR in this browser.</span> Open this page in Quest Browser to enter VR. Desktop preview still works.");
+    return;
+  }
+  navigator.xr.isSessionSupported("immersive-vr").then(function(ok){
+    if(ok){
+      xrStatus("<span class='ok'>WebXR immersive-vr supported.</span> Tap “Enter VR”, then calibrate with the trigger.");
+      $("btnVR").disabled=false;
+    }else{
+      xrStatus("<span class='bad'>immersive-vr not supported here.</span> A headset browser (Quest Browser) is needed for VR; desktop preview still works.");
+    }
+  }).catch(function(err){
+    xrStatus("<span class='bad'>WebXR check failed:</span> "+err.message);
+  });
+}
+var prevButtons={};
+function pollXRInputs(session){
+  var i,j,src,gp;
+  for(i=0;i<session.inputSources.length;i++){
+    src=session.inputSources[i];gp=src.gamepad;
+    if(!gp)continue;
+    var map={0:"confirm",4:"up",5:"down"};
+    for(j in map){
+      var btn=gp.buttons[j],key=src.handedness+":"+j;
+      var down=!!(btn&&btn.pressed);
+      if(down&&!prevButtons[key])press(map[j]);
+      prevButtons[key]=down;
+    }
+  }
+}
+function onXRSession(session){
+  S.xrSession=session;
+  session.addEventListener("end",function(){
+    S.presenting=false;S.xrSession=null;S.xrRefSpace=null;
+    updateEyeLabels();
+    xrStatus("<span class='ok'>VR session ended.</span> Download frames.csv and events.csv below before reloading — data is only in page memory.");
+    if(S.mode==="trial"){logEvent("vr_session_end","during_block="+(S.block+1));S.mode="instruction";refreshUI();}
+    else if(S.running)logEvent("vr_session_end","mode="+S.mode);
+  });
+  session.addEventListener("selectstart",function(){press("confirm");});
+  var setup=function(){
+    var layer=new XRWebGLLayer(session,gl);
+    session.updateRenderState({baseLayer:layer,depthNear:0.05,depthFar:20});
+    var startLoop=function(refSpace){
+      S.xrRefSpace=refSpace;S.presenting=true;updateEyeLabels();
+      if(devEnabled()){S.mode="idle";refreshUI();}
+      else startSession("webxr");
+      session.requestAnimationFrame(xrFrame);
+    };
+    session.requestReferenceSpace("local-floor")
+      .then(startLoop)
+      .catch(function(){session.requestReferenceSpace("local").then(startLoop);});
+  };
+  if(gl.makeXRCompatible)gl.makeXRCompatible().then(setup).catch(setup);
+  else setup();
+}
+function xrFrame(time,frame){
+  var session=frame.session;
+  session.requestAnimationFrame(xrFrame);
+  pollXRInputs(session);
+  var pose=frame.getViewerPose(S.xrRefSpace);
+  if(!pose)return;
+  var p=pose.transform.position,q=pose.transform.orientation;
+  var ypr=yawPitchRollFromQuat(q);
+  S.lastXRHead={pos:[p.x,p.y,p.z],yawRad:ypr.yaw*RAD};
+  if(!S.xrCalibrated&&(S.mode==="calibrate")){
+    S.origin=[p.x,p.y,p.z];S.calYaw=ypr.yaw*RAD;refreshWorldFromExp();
+  }
+  var rel=xformPoint(mRotY(S.calYaw),p.x-S.origin[0],p.y-S.origin[1],p.z-S.origin[2]);
+  var qCal={x:0,y:Math.sin(-S.calYaw/2),z:0,w:Math.cos(S.calYaw/2)};
+  var relYpr=yawPitchRollFromQuat(quatMul(quatConj(qCal),q));
+  S.head={x:rel[0],y:rel[1],z:-rel[2],yaw:relYpr.yaw,pitch:relYpr.pitch,roll:relYpr.roll};
+  var kin=updateTrial();
+  if(kin)logFrame(kin);
+  updatePreviewTarget();
+  if(devEnabled()&&S.mode==="idle"){
+    var nowDev=performance.now();
+    if(nowDev-S.devTick>80){S.devTick=nowDev;updateDevHud();drawDevPanel();}
+  }
+  var layer=session.renderState.baseLayer;
+  gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
+  for(var i=0;i<pose.views.length;i++){
+    var view=pose.views[i];
+    var vp=layer.getViewport(view);
+    renderEye(view.eye,view.transform.inverse.matrix,view.projectionMatrix,
+      {x:vp.x,y:vp.y,w:vp.width,h:vp.height});
+  }
+}
+$("btnVR").addEventListener("click",function(){
+  if(!navigator.xr)return;
+  var promise=navigator.xr.requestSession("immersive-vr",{
+    optionalFeatures:["local-floor","bounded-floor"]
+  });
+  promise.then(onXRSession).catch(function(err){
+    xrStatus("<span class='bad'>Could not start VR:</span> "+err.message);
+  });
+  this.blur();
+});
+
+refreshWorldFromExp();
+updateStimParams();
+applyDevMode();
+refreshUI();
+updateEyeLabels();
+updateDownloadButtons();
+checkXR();
+requestAnimationFrame(desktopLoop);
+
+</script>
+</body>
+</html>
