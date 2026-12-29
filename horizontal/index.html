@@ -95,6 +95,7 @@
            border-radius:10px; padding:8px 10px; }
   #devHud b{ color:var(--amber); font-weight:700; }
   #devHud .ok{ color:var(--teal); } #devHud .bad{ color:var(--red); }
+  #devHud.movable{ pointer-events:auto; cursor:move; }
   @media (max-width:860px){
     body{ grid-template-columns:1fr; grid-template-rows:52dvh 1fr; height:100dvh; }
     #stage{ order:-1; }
@@ -153,6 +154,8 @@
       <button data-hold="right">Right</button>
     </div>
     <p class="params" style="margin-top:10px">Hold a position, then confirm the live readout. In VR, Trigger cycles Motion → Left → Center → Right, and B cycles the preview eye condition.</p>
+    <p class="params" style="margin-top:10px">Drag the instruction card to move it. Scroll on the card to change its distance. In VR, hold Grip and point at the card. The moved position stays after Developer mode is turned off.</p>
+    <button class="btn small" id="btnResetPanel">Reset instruction card position</button>
   </div>
 
   <h2 class="sec">Preview eye condition</h2>
@@ -373,7 +376,10 @@ var S={
   frames:[], events:[],
   xrSession:null, xrRefSpace:null, presenting:false,
   lastConfirmAt:0, hudTick:0, devTick:0,
-  devHold:"motion"
+  devHold:"motion",
+  panel:{x:0,y:0.30,z:-1.25,rx:0.14,ry:0,sx:0.78,sy:0.52},
+  devPanelPose:{x:0.42,y:0.18,z:-0.95,rx:0.08,ry:-0.28,sx:0.70,sy:0.42},
+  deskViews:null, panelDrag:null, xrGrab:null
 };
 function devEnabled(){return $("inDev").checked;}
 function setDevHold(hold){
@@ -392,6 +398,109 @@ function cyclePreviewCond(){
   Array.prototype.forEach.call($("segPreview").children,function(x){
     x.classList.toggle("on",x.dataset.cond===S.previewCond);
   });
+}
+var PANEL_DEFAULT={x:0,y:0.30,z:-1.25,rx:0.14,ry:0,sx:0.78,sy:0.52};
+var DEVPANEL_DEFAULT={x:0.42,y:0.18,z:-0.95,rx:0.08,ry:-0.28,sx:0.70,sy:0.42};
+function clonePanel(p){return {x:p.x,y:p.y,z:p.z,rx:p.rx,ry:p.ry,sx:p.sx,sy:p.sy};}
+function resetPanelPoses(){
+  S.panel=clonePanel(PANEL_DEFAULT);
+  S.devPanelPose=clonePanel(DEVPANEL_DEFAULT);
+  S.panelDrag=null;S.xrGrab=null;
+}
+function activePanelPose(){
+  if(S.mode!=="trial"&&S.mode!=="idle")return S.panel;
+  if(devEnabled()&&S.mode==="idle")return S.devPanelPose;
+  return null;
+}
+function panelModel(pose){
+  return mMul(worldFromExp,mMul(mTrans(pose.x,pose.y,pose.z),
+    mMul(mRotY(pose.ry),mMul(mRotX(pose.rx),mScale(pose.sx,pose.sy,1)))));
+}
+function mul4p(m,x,y,z){
+  var X=m[0]*x+m[4]*y+m[8]*z+m[12];
+  var Y=m[1]*x+m[5]*y+m[9]*z+m[13];
+  var Z=m[2]*x+m[6]*y+m[10]*z+m[14];
+  var W=m[3]*x+m[7]*y+m[11]*z+m[15];
+  if(Math.abs(W)<1e-8)W=1e-8;
+  return [X/W,Y/W,Z/W];
+}
+function projectPanelCorners(pose,view,proj,vp){
+  var mvp=mMul(proj,mMul(view,panelModel(pose)));
+  var locals=[[-0.5,-0.5,0],[0.5,-0.5,0],[0.5,0.5,0],[-0.5,0.5,0]], out=[],i,p;
+  for(i=0;i<4;i++){
+    p=mul4p(mvp,locals[i][0],locals[i][1],locals[i][2]);
+    out.push({x:vp.x+(p[0]*0.5+0.5)*vp.w, y:canvas.height-(vp.y+(p[1]*0.5+0.5)*vp.h)});
+  }
+  return out;
+}
+function pointInTri(px,py,a,b,c){
+  var v0x=c.x-a.x,v0y=c.y-a.y,v1x=b.x-a.x,v1y=b.y-a.y,v2x=px-a.x,v2y=py-a.y;
+  var den=v0x*v0x+v0y*v0y, d01=v0x*v1x+v0y*v1y, d02=v0x*v2x+v0y*v2y;
+  var d11=v1x*v1x+v1y*v1y, d12=v1x*v2x+v1y*v2y;
+  var inv=den*d11-d01*d01; if(Math.abs(inv)<1e-8)return false;
+  inv=1/inv;
+  var u=(d11*d02-d01*d12)*inv, v=(den*d12-d01*d02)*inv;
+  return u>=-0.02&&v>=-0.02&&u+v<=1.02;
+}
+function canvasXY(e){
+  var r=canvas.getBoundingClientRect();
+  return {x:(e.clientX-r.left)*(canvas.width/Math.max(r.width,1)),
+          y:(e.clientY-r.top)*(canvas.height/Math.max(r.height,1))};
+}
+function hitVisiblePanel(cx,cy){
+  if(!devEnabled()||!S.deskViews)return null;
+  var pose=activePanelPose(); if(!pose)return null;
+  var i,v,corners;
+  for(i=0;i<S.deskViews.length;i++){
+    v=S.deskViews[i];
+    if(cx<v.vp.x||cx>v.vp.x+v.vp.w)continue;
+    if(cy<canvas.height-(v.vp.y+v.vp.h)||cy>canvas.height-v.vp.y)continue;
+    corners=projectPanelCorners(pose,v.view,v.proj,v.vp);
+    if(pointInTri(cx,cy,corners[0],corners[1],corners[2])||
+       pointInTri(cx,cy,corners[0],corners[2],corners[3]))return pose;
+  }
+  return null;
+}
+function dragPanelBy(pose,dx,dy){
+  var dist=Math.max(0.35,-pose.z);
+  var k=dist*1.15/Math.max(canvas.clientHeight,1);
+  pose.x=clamp(pose.x+dx*k,-1.5,1.5);
+  pose.y=clamp(pose.y-dy*k,-0.8,1.2);
+}
+function worldToExp(x,y,z){
+  return xformPoint(mRotY(S.calYaw),x-S.origin[0],y-S.origin[1],z-S.origin[2]);
+}
+function pollXRPanelDrag(session,frame){
+  if(!devEnabled()||!S.xrRefSpace){S.xrGrab=null;return;}
+  var posePanel=activePanelPose(); if(!posePanel){S.xrGrab=null;return;}
+  var i,src,gp,pose,originW,dirW,originE,tipE,dirE,t,hit,key,held=false;
+  for(i=0;i<session.inputSources.length;i++){
+    src=session.inputSources[i]; gp=src.gamepad;
+    if(!gp||!src.targetRaySpace)continue;
+    if(!(gp.buttons[1]&&gp.buttons[1].pressed))continue;
+    pose=frame.getPose(src.targetRaySpace,S.xrRefSpace);
+    if(!pose)continue;
+    originW=pose.transform.position;
+    dirW=quatRot(pose.transform.orientation,0,0,-1);
+    originE=worldToExp(originW.x,originW.y,originW.z);
+    tipE=worldToExp(originW.x+dirW[0],originW.y+dirW[1],originW.z+dirW[2]);
+    dirE=[tipE[0]-originE[0],tipE[1]-originE[1],tipE[2]-originE[2]];
+    if(Math.abs(dirE[2])<1e-5)continue;
+    t=(posePanel.z-originE[2])/dirE[2];
+    if(t<0.05)continue;
+    hit=[originE[0]+dirE[0]*t, originE[1]+dirE[1]*t, posePanel.z];
+    key=src.handedness||String(i);
+    if(!S.xrGrab||S.xrGrab.key!==key){
+      if(Math.abs(hit[0]-posePanel.x)>posePanel.sx*0.62)continue;
+      if(Math.abs(hit[1]-posePanel.y)>posePanel.sy*0.72)continue;
+      S.xrGrab={key:key,ox:posePanel.x-hit[0],oy:posePanel.y-hit[1]};
+    }
+    posePanel.x=clamp(hit[0]+S.xrGrab.ox,-1.5,1.5);
+    posePanel.y=clamp(hit[1]+S.xrGrab.oy,-0.8,1.2);
+    held=true;
+    break;
+  }
+  if(!held)S.xrGrab=null;
 }
 function readSettings(){
   return {
@@ -777,13 +886,8 @@ function renderEye(eye,view,proj,vp){
   drawQuadTex(cardTex,cardM,viewProj,covered);
   var postM=mMul(worldFromExp,mMul(mTrans(x,-0.16,-d),mScale(0.013,0.25,0.013)));
   drawSolid(unitBoxGeo,postM,viewProj,covered,hex("#33383f"));
-  if(S.mode!=="trial"&&S.mode!=="idle"){
-    var panM=mMul(worldFromExp,mMul(mTrans(0,0.30,-1.25),mMul(mRotX(0.14),mScale(0.78,0.52,1))));
-    drawQuadTex(panelTex,panM,viewProj,false);
-  }else if(devEnabled()&&S.mode==="idle"){
-    var devM=mMul(worldFromExp,mMul(mTrans(0.42,0.18,-0.95),mMul(mRotY(-0.28),mMul(mRotX(0.08),mScale(0.70,0.42,1)))));
-    drawQuadTex(panelTex,devM,viewProj,false);
-  }
+  var pose=activePanelPose();
+  if(pose)drawQuadTex(panelTex,panelModel(pose),viewProj,false);
 }
 
 /* ================= logging ================= */
@@ -861,7 +965,7 @@ function refreshUI(){
   $("btnDown").textContent="B · Down / cycle";
   if(S.mode==="idle"){
     hud.innerHTML=devEnabled()
-      ?"Developer mode — hold left / center / right and check the readout. Leave this off before a participant session."
+      ?"Developer mode — hold left / center / right. Drag the instruction card to move it; scroll on the card to change distance."
       :"Preview — drag to look around. Pick a preview condition to see the virtual occluder, then start on desktop or enter VR.";
     if(devEnabled()){
       $("btnConfirm").disabled=false;
@@ -1052,10 +1156,14 @@ function applyDevMode(){
   var on=devEnabled();
   $("devControls").style.display=on?"block":"none";
   $("devHud").style.display=on?"block":"none";
+  $("devHud").classList.toggle("movable",on);
   if(!on)setDevHold("motion");
   refreshUI();
   updateDevHud();
 }
+$("btnResetPanel").addEventListener("click",function(){
+  resetPanelPoses();this.blur();
+});
 $("inDev").addEventListener("change",applyDevMode);
 if(/[?&]dev=1(?:&|$)/.test(location.search)){$("inDev").checked=true;}
 function updateEyeLabels(){
@@ -1067,16 +1175,60 @@ $("inSplit").addEventListener("change",updateEyeLabels);
 (function(){
   var drag=null;
   canvas.addEventListener("pointerdown",function(e){
-    drag={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);
+    var p=canvasXY(e);
+    var pose=hitVisiblePanel(p.x,p.y);
+    if(pose){
+      S.panelDrag={pose:pose,x:e.clientX,y:e.clientY};
+      canvas.style.cursor="move";
+    }else{
+      drag={x:e.clientX,y:e.clientY};
+    }
+    canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener("pointermove",function(e){
-    if(!drag)return;
-    S.lookYaw+=(e.clientX-drag.x)*0.0035;
-    S.lookPitch=clamp(S.lookPitch-(e.clientY-drag.y)*0.0035,-1.1,1.1);
-    drag={x:e.clientX,y:e.clientY};
+    if(S.panelDrag){
+      dragPanelBy(S.panelDrag.pose,e.clientX-S.panelDrag.x,e.clientY-S.panelDrag.y);
+      S.panelDrag.x=e.clientX;S.panelDrag.y=e.clientY;
+      return;
+    }
+    if(drag){
+      S.lookYaw+=(e.clientX-drag.x)*0.0035;
+      S.lookPitch=clamp(S.lookPitch-(e.clientY-drag.y)*0.0035,-1.1,1.1);
+      drag={x:e.clientX,y:e.clientY};
+      return;
+    }
+    if(devEnabled()){
+      var p=canvasXY(e);
+      canvas.style.cursor=hitVisiblePanel(p.x,p.y)?"move":"grab";
+    }
   });
   ["pointerup","pointercancel"].forEach(function(ev){
-    canvas.addEventListener(ev,function(){drag=null;});
+    canvas.addEventListener(ev,function(){drag=null;S.panelDrag=null;canvas.style.cursor="grab";});
+  });
+  canvas.addEventListener("wheel",function(e){
+    if(!devEnabled())return;
+    var p=canvasXY(e);
+    var pose=S.panelDrag?S.panelDrag.pose:hitVisiblePanel(p.x,p.y);
+    if(!pose)return;
+    e.preventDefault();
+    pose.z=clamp(pose.z+(e.deltaY>0?-0.04:0.04),-2.2,-0.40);
+  },{passive:false});
+})();
+(function(){
+  var hud=$("devHud"),drag=null;
+  hud.addEventListener("pointerdown",function(e){
+    if(!devEnabled())return;
+    drag={x:e.clientX,y:e.clientY,l:hud.offsetLeft,t:hud.offsetTop};
+    hud.setPointerCapture(e.pointerId);
+  });
+  hud.addEventListener("pointermove",function(e){
+    if(!drag)return;
+    hud.style.left=(drag.l+e.clientX-drag.x)+"px";
+    hud.style.top=(drag.t+e.clientY-drag.y)+"px";
+    hud.style.right="auto";
+  });
+  ["pointerup","pointercancel"].forEach(function(ev){
+    hud.addEventListener(ev,function(){drag=null;});
   });
 })();
 
@@ -1103,16 +1255,22 @@ function renderDesktop(){
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   var R=mMul(mRotY(-S.lookYaw),mRotX(S.lookPitch));
   var ipd=readSettings().ipdMm/1000;
+  S.deskViews=[];
   if($("inSplit").checked){
     [["left",-ipd/2,0],["right",ipd/2,Math.floor(W/2)]].forEach(function(cfgEye){
       var eyePos=xformPoint(R,cfgEye[1],0,0);
       var view=mRigidInv(mMul(mTrans(eyePos[0],eyePos[1],eyePos[2]),R));
       var proj=mPersp(1.05,(W/2)/H,0.05,20);
-      renderEye(cfgEye[0],view,proj,{x:cfgEye[2],y:0,w:Math.ceil(W/2),h:H});
+      var vp={x:cfgEye[2],y:0,w:Math.ceil(W/2),h:H};
+      S.deskViews.push({view:view,proj:proj,vp:vp});
+      renderEye(cfgEye[0],view,proj,vp);
     });
   }else{
     var viewC=mRigidInv(R);
-    renderEye("center",viewC,mPersp(1.05,W/H,0.05,20),{x:0,y:0,w:W,h:H});
+    var projC=mPersp(1.05,W/H,0.05,20);
+    var vpC={x:0,y:0,w:W,h:H};
+    S.deskViews.push({view:viewC,proj:projC,vp:vpC});
+    renderEye("center",viewC,projC,vpC);
   }
 }
 function desktopLoop(){
@@ -1186,6 +1344,7 @@ function xrFrame(time,frame){
   var session=frame.session;
   session.requestAnimationFrame(xrFrame);
   pollXRInputs(session);
+  pollXRPanelDrag(session,frame);
   var pose=frame.getViewerPose(S.xrRefSpace);
   if(!pose)return;
   var p=pose.transform.position,q=pose.transform.orientation;
@@ -1226,6 +1385,7 @@ $("btnVR").addEventListener("click",function(){
 });
 
 refreshWorldFromExp();
+resetPanelPoses();
 updateStimParams();
 applyDevMode();
 refreshUI();
