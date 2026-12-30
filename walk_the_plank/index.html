@@ -25,6 +25,10 @@
   .btn:disabled{opacity:.38;cursor:not-allowed}
   .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .row .btn{margin:0}
+  label.f{display:block;margin:4px 0 10px;font-size:13px;color:#b7c4d4}
+  label.f span{display:flex;justify-content:space-between;margin-bottom:6px}
+  label.f b{color:#e8edf4}
+  input[type=range]{width:100%;accent-color:#e8a33d}
   .help{margin:10px 0 0;color:#9fb0c3;font-size:13px}
   .help b{color:#e8edf4}
   #hud{position:fixed;left:0;right:0;bottom:0;z-index:2;pointer-events:none;
@@ -55,7 +59,14 @@
     <button class="btn" id="btnPit">Lower floor [2]</button>
   </div>
   <button class="btn" id="btnReset">Reset demo</button>
-  <p class="help"><b>Quest:</b> first stand on the real floor and pull the trigger to calibrate ground. Then point a controller ray at the panel and pull the trigger. Left stick walks, right stick snap-turns.<br>
+  <label class="f"><span>Walking path <b id="pathVal">2.0 m</b></span>
+    <input type="range" id="pathLen" min="1.2" max="4.7" step="0.1" value="2.0">
+  </label>
+  <div class="row">
+    <button class="btn" id="pathSmall">Small room 1.4 m</button>
+    <button class="btn" id="pathFull">Full path 4.7 m</button>
+  </div>
+  <p class="help"><b>Quest:</b> first stand on the real floor and pull the trigger to calibrate ground. Set the walking path to fit your physical space, then start. Point a controller ray at the panel and pull the trigger. Left stick walks, right stick snap-turns.<br>
   <b>Desktop:</b> WASD walk · drag to look · 1 platform · 2 floor · R reset.</p>
 </aside>
 <div id="hud"><p id="hudText">Stand on the near square platform, then raise the lift and lower the surrounding floor.</p></div>
@@ -316,7 +327,17 @@ var ROOM={x:9.2,z0:-11.4,z1:8.4,h:12.2};
 var PIT={x:5.15,z:6.15};
 var PLAT=1.12, PLANK_W=0.23, PLANK_Z=1.18;
 var START={x:0,z:2.35};
+var PATH_MIN=1.2, PATH_MAX=4.7, PATH_DEFAULT=2.0;
 var LIFT_Y=7.0, PIT_Y=-8.1, MOVE_SPEED=2.0;
+function layout(){
+  var path=clamp(S.pathLen||PATH_DEFAULT,PATH_MIN,PATH_MAX);
+  var plat=Math.min(PLAT,Math.max(0.58,path*0.30));
+  var nearZ=START.z, farZ=START.z-path;
+  var plankZ0=farZ+plat, plankZ1=nearZ-plat;
+  if(plankZ1<plankZ0+0.25){plankZ0=(nearZ+farZ)/2-0.12;plankZ1=plankZ0+0.24;}
+  return {path:path,plat:plat,nearZ:nearZ,farZ:farZ,plankZ0:plankZ0,plankZ1:plankZ1,
+    plankMid:(plankZ0+plankZ1)/2,plankHalf:Math.max(0.12,(plankZ1-plankZ0)/2)};
+}
 var EDGE=0.4, STEP=0.3, GRAV=9.8, TERM=60, HARD=6.0;
 
 var meshRoom=new Mesh(), meshFloor=new Mesh(), meshPit=new Mesh(), meshPitWall=new Mesh(), meshPlat=new Mesh();
@@ -399,8 +420,12 @@ function paintPanel(){
       btn("start",684,270,304,84,"Start task");
     }
     g.fillStyle="#9fb0c3";g.font="24px sans-serif";
-    g.fillText("Point a controller ray at a button, then pull the trigger.",36,400);
-    g.fillText("Floor offset "+(S.floorNudge*100).toFixed(0)+" cm     space "+S.refKind,36,444);
+    btn("shorter",36,368,300,64,"Path shorter");
+    btn("longer",360,368,300,64,"Path longer");
+    g.fillStyle="#9fb0c3";g.font="24px sans-serif";
+    g.fillStyle="#35c9b8";g.font="bold 26px sans-serif";
+    g.fillText(layout().path.toFixed(1)+" m",700,408);
+    g.fillText("Floor offset "+(S.floorNudge*100).toFixed(0)+" cm     space "+S.refKind,36,460);
   }else{
     g.fillStyle="#f3f6fa";g.font="bold 42px sans-serif";g.fillText("Walk The Plank",36,64);
     g.fillStyle="#c5d2e0";g.font="26px sans-serif";
@@ -409,9 +434,11 @@ function paintPanel(){
     btn("plat",36,180,300,78,S.platformRaised?"Lower platform":"Raise platform");
     btn("pit",360,180,300,78,S.pitLowered?"Raise floor":"Lower floor");
     btn("reset",684,180,300,78,"Reset");
-    if(S.presenting)btn("recal",36,276,300,70,"Recalibrate");
+    if(S.presenting)btn("recal",36,276,220,64,"Recalibrate");
+    btn("shorter",270,276,230,64,"Path shorter");
+    btn("longer",514,276,230,64,"Path longer");
     g.fillStyle="#9fb0c3";g.font="24px sans-serif";
-    g.fillText("Point the ray at a button and pull the trigger.",36,380);
+    g.fillText("Walking path "+layout().path.toFixed(1)+" m     point the ray and pull trigger",36,380);
     g.fillText("Left stick walk     right stick turn",36,418);
     g.fillStyle=S.fallen?"#ff7a6e":"#35c9b8";
     g.fillText(S.fallen?"You fell. Trigger Reset to stand up again.":("Platform "+S.bodyY.toFixed(2)+" m     pit "+S.pitY.toFixed(1)+" m"),36,462);
@@ -450,7 +477,7 @@ var S={
   hoverBtn:null, panelDirty:true, recBlink:0,
   origin:{x:0,y:0,z:0}, calYaw:0, lastT:performance.now(),
   phase:"task", floorY:0, floorNudge:0, floorMatched:false, refKind:"local-floor",
-  eyeAboveFloor:1.62, buttons:[], rays:[], lastHeadQ:null
+  eyeAboveFloor:1.62, buttons:[], rays:[], lastHeadQ:null, pathLen:PATH_DEFAULT
 };
 paintPanel();
 
@@ -458,9 +485,10 @@ function inRect(x,z,x0,z0,x1,z1,buf){
   buf=buf||0;return x>=x0-buf&&x<=x1+buf&&z>=z0-buf&&z<=z1+buf;
 }
 function onWalkway(x,z,buf){
-  return inRect(x,z,-PLAT,START.z-PLAT,PLAT,START.z+PLAT,buf)||
-         inRect(x,z,-PLAT,-START.z-PLAT,PLAT,-START.z+PLAT,buf)||
-         inRect(x,z,-PLANK_W,-PLANK_Z,PLANK_W,PLANK_Z,buf);
+  var L=layout();
+  return inRect(x,z,-L.plat,L.nearZ-L.plat,L.plat,L.nearZ+L.plat,buf)||
+         inRect(x,z,-L.plat,L.farZ-L.plat,L.plat,L.farZ+L.plat,buf)||
+         inRect(x,z,-PLANK_W,L.plankZ0,PLANK_W,L.plankZ1,buf);
 }
 function overPit(x,z){return Math.abs(x)<=PIT.x && Math.abs(z)<=PIT.z;}
 function groundAt(x,z){
@@ -579,10 +607,10 @@ function drawWorld(view,proj,eye,skipScreen){
   drawMesh(meshHazard,I,view,proj,texHazard,[1,1,1],false);
   drawMesh(meshPitWall,ident(),view,proj,texWall,[0.78,0.84,0.88],false);
   drawMesh(meshPit,trans(0,S.pitY,0),view,proj,texFloor,[0.85,0.88,0.9],false);
-  var platM=trans(0,S.liftY,0);
-  drawMesh(meshPlat,mul(platM,trans(0,0,START.z)),view,proj,texPlat,[1,1,1],false);
-  drawMesh(meshPlat,mul(platM,trans(0,0,-START.z)),view,proj,texPlat,[1,1,1],false);
-  drawMesh(meshPlank,platM,view,proj,texGrate,[1,1,1],false);
+  var platM=trans(0,S.liftY,0), L=layout(), ps=L.plat/PLAT;
+  drawMesh(meshPlat,mul(platM,mul(trans(0,0,L.nearZ),scale(ps,1,ps))),view,proj,texPlat,[1,1,1],false);
+  drawMesh(meshPlat,mul(platM,mul(trans(0,0,L.farZ),scale(ps,1,ps))),view,proj,texPlat,[1,1,1],false);
+  drawMesh(meshPlank,mul(platM,mul(trans(0,0,L.plankMid),scale(1,1,L.plankHalf/PLANK_Z))),view,proj,texGrate,[1,1,1],false);
   drawMesh(meshLight,trans(-3.4,ROOM.h-0.08,-4.2),view,proj,texWhite,[1,0.97,0.86],true);
   drawMesh(meshLight,trans(3.4,ROOM.h-0.08,-4.2),view,proj,texWhite,[1,0.97,0.86],true);
   drawMesh(meshLight,trans(-3.4,ROOM.h-0.08,3.4),view,proj,texWhite,[1,0.97,0.86],true);
@@ -722,6 +750,22 @@ function pressButton(id){
   else if(id==="pit")togglePit();
   else if(id==="reset")resetDemo();
   else if(id==="recal")beginCalibration();
+  else if(id==="shorter")setPathLen(S.pathLen-0.2);
+  else if(id==="longer")setPathLen(S.pathLen+0.2);
+}
+function updatePathUI(){
+  if($("pathLen"))$("pathLen").value=S.pathLen.toFixed(1);
+  if($("pathVal"))$("pathVal").textContent=S.pathLen.toFixed(1)+" m";
+}
+function setPathLen(v){
+  S.pathLen=clamp(Math.round(v*10)/10,PATH_MIN,PATH_MAX);
+  S.locoX=0;S.locoZ=0;S.vel=0;S.falling=false;S.fallen=false;
+  S.head.x=START.x;S.head.z=START.z;
+  if(S.lastHead){S.origin.x=S.lastHead.x;S.origin.z=S.lastHead.z;}
+  S.bodyY=groundAt(S.head.x,S.head.z);
+  S.panelDirty=true;
+  updatePathUI();
+  setHud("Walking path set to <b>"+S.pathLen.toFixed(1)+" m</b>. Stand on the near platform.");
 }
 function beginCalibration(){
   S.phase="calibrate";
@@ -926,6 +970,10 @@ $("btnStart").onclick=function(){startDesktop();this.blur();};
 $("btnPlat").onclick=function(){startDesktop();togglePlatform();this.blur();};
 $("btnPit").onclick=function(){startDesktop();togglePit();this.blur();};
 $("btnReset").onclick=function(){startDesktop();resetDemo();this.blur();};
+$("pathLen").oninput=function(){setPathLen(parseFloat(this.value)||PATH_DEFAULT);};
+$("pathSmall").onclick=function(){setPathLen(1.4);this.blur();};
+$("pathFull").onclick=function(){setPathLen(4.7);this.blur();};
+updatePathUI();
 $("btnVR").onclick=function(){
   if(!navigator.xr)return;
   navigator.xr.requestSession("immersive-vr",{optionalFeatures:["local-floor","bounded-floor"]})
